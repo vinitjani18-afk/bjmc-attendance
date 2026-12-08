@@ -240,7 +240,7 @@ function run() {
   assert.equal(accepted.content, 'accepted');
   const response = context.doGet({ parameter: { pollId: 'bjmc_test_request_123', cb: callback } });
   assert.equal(response.mimeType, 'application/javascript');
-  assert.match(response.content, /^bjmcCallback_testCallback123\\(/);
+  assert.ok(response.content.startsWith(callback + '('));
   assert.match(response.content, /not recognised/);
   const consumed = context.doGet({ parameter: { pollId: 'bjmc_test_request_123', cb: callback } });
   assert.match(consumed.content, /"pending":true/);
