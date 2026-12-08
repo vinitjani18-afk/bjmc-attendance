@@ -221,10 +221,23 @@ function validDate_(value) {
   return date;
 }
 
+function normaliseStoredDate_(value) {
+  // Sheets can return an ISO date written by appendRow() as a Date object.
+  // Convert both Date objects and strings to the same India-local yyyy-MM-dd form.
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, 'Asia/Kolkata', 'yyyy-MM-dd');
+  }
+  const text = String(value == null ? '' : value).trim();
+  const isoMatch = text.match(/^(\\d{4}-\\d{2}-\\d{2})/);
+  return isoMatch ? isoMatch[1] : text;
+}
+
 function ensureLectureDateIsToday_(lectureDate) {
   const today = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
-  if (String(lectureDate) !== today) {
-    throw new Error('This QR is valid only on the lecture date selected by faculty.');
+  const selectedDate = normaliseStoredDate_(lectureDate);
+  if (selectedDate !== today) {
+    throw new Error('This QR is valid only on the lecture date selected by faculty. Saved date: ' +
+      (selectedDate || 'missing') + '; today: ' + today + '.');
   }
 }
 
@@ -294,7 +307,7 @@ function openSession_(r) {
     const remainingSeconds = Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000));
     return {
       lectureName: String(found.data.LectureName),
-      lectureDate: String(found.data.LectureDate),
+      lectureDate: normaliseStoredDate_(found.data.LectureDate),
       expiresAt: expiresAt,
       remainingSeconds: remainingSeconds
     };
@@ -405,7 +418,7 @@ function markAttendance_(r) {
       now,
       String(found.data.SessionId),
       String(found.data.LectureName),
-      String(found.data.LectureDate),
+      normaliseStoredDate_(found.data.LectureDate),
       rollNumber,
       latitude,
       longitude,
@@ -437,7 +450,7 @@ function getSessionForFaculty_(sessionId) {
 
   return {
     lectureName: String(found.data.LectureName),
-    lectureDate: String(found.data.LectureDate),
+    lectureDate: normaliseStoredDate_(found.data.LectureDate),
     status: String(found.data.Status),
     remainingSeconds: remainingSeconds,
     attendance: attendance
