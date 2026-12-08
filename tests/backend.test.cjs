@@ -63,6 +63,7 @@ const spreadsheetMap = new Map();
 let nextSpreadsheet = 0;
 let nextUuid = 0;
 const scriptCache = new Map();
+const lockStats = { waits: [], forceTimeout: false };
 
 const context = {
   Date,
@@ -103,7 +104,15 @@ const context = {
       return p.year + '-' + p.month + '-' + p.day;
     }
   },
-  LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  LockService: {
+    getScriptLock: () => ({
+      waitLock(timeoutMs) {
+        lockStats.waits.push(timeoutMs);
+        if (lockStats.forceTimeout) throw new Error('Lock timeout');
+      },
+      releaseLock() {}
+    })
+  },
   CacheService: {
     getScriptCache: () => ({
       put: (key, value) => scriptCache.set(key, value),
@@ -191,7 +200,15 @@ function run() {
   assert.equal(opened.lectureName, 'Test lecture');
   assert.equal(opened.lectureDate, today);
   assert.ok(opened.expiresAt > Date.now());
-  console.log('PASS student QR token validation and first-scan activation');
+  assert.equal(lockStats.waits.at(-1), 30000);
+  const waitsAfterFirstScan = lockStats.waits.length;
+  const openedAgain = context.route_({
+    action: 'studentOpenSession', sessionId: session.sessionId, token: session.token
+  });
+  assert.equal(openedAgain.lectureName, 'Test lecture');
+  assert.equal(lockStats.waits.length, waitsAfterFirstScan,
+    'students scanning an already-active QR should not queue on the script lock');
+  console.log('PASS student QR token validation, first-scan activation, and lock-free subsequent scans');
 
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
@@ -210,6 +227,13 @@ function run() {
     rollNumber: ' 101 ', latitude: 23.03, longitude: 72.58, accuracy: 10
   });
   assert.equal(marked.rollNumber, '101');
+  assert.equal(lockStats.waits.at(-1), 30000);
+  lockStats.forceTimeout = true;
+  expectThrows(() => context.markAttendance_({
+    sessionId: session.sessionId, token: session.token,
+    rollNumber: '103', latitude: 23.03, longitude: 72.58, accuracy: 10
+  }), /attendance server is busy/i);
+  lockStats.forceTimeout = false;
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
     rollNumber: '101', latitude: 23.03, longitude: 72.58, accuracy: 10
