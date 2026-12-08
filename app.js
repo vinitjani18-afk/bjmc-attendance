@@ -34,98 +34,55 @@ function callApi(action, data = {}) {
 
     const requestId = 'bjmc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
     const callbackName = 'bjmcCallback_' + requestId;
-    const deadline = Date.now() + 30000;
+    const payload = { requestId, action, ...data };
+    const requestUrl = new URL(API_URL);
+    requestUrl.searchParams.set('payload', JSON.stringify(payload));
+    requestUrl.searchParams.set('callback', callbackName);
+    requestUrl.searchParams.set('_', String(Date.now()));
+
+    if (requestUrl.toString().length > 8000) {
+      reject(new Error('The attendance request is too large.'));
+      return;
+    }
+
     let settled = false;
-    let pollTimer = null;
-    let activeScript = null;
-    let callbackWasCalled = false;
-    let watchdog = null;
+    const script = document.createElement('script');
+    script.async = true;
 
     const cleanup = () => {
       settled = true;
-      if (pollTimer) clearTimeout(pollTimer);
-      if (watchdog) clearTimeout(watchdog);
-      if (activeScript) activeScript.remove();
+      clearTimeout(timeoutId);
+      script.remove();
       delete window[callbackName];
     };
-
     const fail = (message) => {
       if (settled) return;
       cleanup();
       reject(new Error(message));
     };
 
-    const schedulePoll = (delay) => {
-      if (settled || pollTimer) return;
-      pollTimer = setTimeout(() => {
-        pollTimer = null;
-        poll();
-      }, delay);
-    };
-
-    const poll = () => {
-      if (settled) return;
-      if (Date.now() >= deadline) {
-        fail('Google backend did not return a result. Please retry.');
-        return;
-      }
-
-      callbackWasCalled = false;
-      const script = document.createElement('script');
-      activeScript = script;
-      const pollUrl = new URL(API_URL);
-      pollUrl.searchParams.set('pollId', requestId);
-      pollUrl.searchParams.set('cb', callbackName);
-      pollUrl.searchParams.set('ts', String(Date.now()));
-      script.src = pollUrl.toString();
-      script.async = true;
-
-      script.onload = () => {
-        script.remove();
-        if (activeScript === script) activeScript = null;
-        if (!callbackWasCalled) schedulePoll(500);
-      };
-      script.onerror = () => {
-        script.remove();
-        if (activeScript === script) activeScript = null;
-        schedulePoll(700);
-      };
-      document.head.appendChild(script);
-    };
-
     window[callbackName] = (result) => {
-      callbackWasCalled = true;
-      if (result && result.pending) {
-        schedulePoll(400);
-        return;
-      }
+      if (settled) return;
       if (!result || typeof result.ok !== 'boolean') {
-        schedulePoll(500);
+        fail('Google backend returned an invalid response. Please retry.');
         return;
       }
-
       cleanup();
       if (result.ok) resolve(result.data);
       else reject(new Error(result.error || 'Request failed.'));
     };
 
-    watchdog = setTimeout(() => {
+    script.onerror = () => {
+      fail('Google backend could not be reached. Check the Apps Script deployment access and retry.');
+    };
+    const timeoutId = setTimeout(() => {
       fail('Google backend did not respond within 30 seconds. Please retry.');
     }, 30000);
 
-    // Apps Script does not expose CORS response headers. Send a simple text/plain
-    // POST, then retrieve the result using read-only JSONP polling (no iframe).
-    fetch(API_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({ requestId, action, ...data })
-    }).then(() => {
-      poll();
-    }).catch(() => {
-      fail('Could not reach the Google backend. Check your connection and retry.');
-    });
+    // A JSONP script request follows Apps Script ContentService's redirect and
+    // invokes this page's callback without CORS or a hidden iframe.
+    script.src = requestUrl.toString();
+    document.head.appendChild(script);
   });
 }
 function getPosition() {
