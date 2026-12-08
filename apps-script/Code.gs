@@ -58,35 +58,74 @@ function ensureSheet_(ss, name, headers) {
   sheet.autoResizeColumns(1, headers.length);
 }
 
-function doGet() {
-  return HtmlService.createHtmlOutput('BJMC Attendance backend is running.');
+function doGet(e) {
+  const params = e && e.parameter ? e.parameter : {};
+  if (params.pollId) return pollResult_(params.pollId, params.cb);
+  return ContentService.createTextOutput('BJMC Attendance backend is running.')
+    .setMimeType(ContentService.MimeType.TEXT);
 }
 
+/**
+ * Accepts JSON POST requests without relying on an embeddable HTML response.
+ * Results are stored briefly and retrieved through a read-only JSONP poll.
+ */
 function doPost(e) {
   let request = {};
+  let result;
   try {
-    request = JSON.parse((e && e.parameter && e.parameter.payload) || '{}');
-    const result = route_(request);
-    return response_(request.requestId, true, result, '');
+    const raw = e && e.postData && e.postData.contents
+      ? e.postData.contents
+      : (e && e.parameter && e.parameter.payload) || '{}';
+    request = JSON.parse(raw);
+    if (!request.requestId || !/^[A-Za-z0-9_]{10,100}$/.test(String(request.requestId))) {
+      throw new Error('Invalid request identifier.');
+    }
+    result = {
+      requestId: String(request.requestId),
+      ok: true,
+      data: route_(request),
+      error: ''
+    };
   } catch (error) {
-    return response_(request.requestId || '', false, null,
-      error && error.message ? error.message : 'Unexpected backend error.');
+    result = {
+      requestId: request && request.requestId ? String(request.requestId) : '',
+      ok: false,
+      data: null,
+      error: error && error.message ? error.message : 'Unexpected backend error.'
+    };
   }
+
+  if (result.requestId && /^[A-Za-z0-9_]{10,100}$/.test(result.requestId)) {
+    CacheService.getScriptCache().put(
+      'BJMC_RESULT_' + result.requestId,
+      JSON.stringify(result).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026'),
+      300
+    );
+  }
+
+  return ContentService.createTextOutput('accepted')
+    .setMimeType(ContentService.MimeType.TEXT);
 }
 
-function response_(requestId, ok, data, error) {
-  const response = JSON.stringify({
-    requestId: requestId || '',
-    ok: ok,
-    data: data,
-    error: error || ''
-  }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+function pollResult_(requestId, callback) {
+  const id = String(requestId || '');
+  const cb = String(callback || '');
+  if (!/^[A-Za-z0-9_]{10,100}$/.test(id) ||
+      !/^bjmcCallback_[A-Za-z0-9_]{10,110}$/.test(cb)) {
+    return ContentService.createTextOutput('void 0;')
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
 
-  return HtmlService.createHtmlOutput(
-    '<!doctype html><html><body><script>' +
-    'window.parent.postMessage(' + response + ', "*");' +
-    '</script></body></html>'
-  ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  const cache = CacheService.getScriptCache();
+  const key = 'BJMC_RESULT_' + id;
+  const raw = cache.get(key);
+  const payload = raw ? JSON.parse(raw) : { pending: true };
+  if (raw) cache.remove(key);
+
+  const json = JSON.stringify(payload)
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+  return ContentService.createTextOutput(cb + '(' + json + ');')
+    .setMimeType(ContentService.MimeType.JAVASCRIPT);
 }
 
 function route_(r) {
