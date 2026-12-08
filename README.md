@@ -1,75 +1,74 @@
 # BJMC Attendance
 
-A QR + GPS attendance website for UG teaching sessions in the Department of Pathology, BJ Medical College.
+A small QR + GPS attendance website for UG teaching sessions in the Department of Pathology, BJ Medical College.
 
-## Student experience
+## Intended classroom workflow
 
-1. Faculty opens the faculty portal and signs in.
-2. Faculty creates a lecture session and projects the generated QR code.
-3. Each student scans the QR code using the phone camera.
-4. The website opens directly to a simple form: the student enters their registered roll number and taps **Verify location & mark attendance**.
-5. The browser requests location permission. The backend checks the active QR token, roll number, registered batch, GPS accuracy, campus radius, session window and duplicate status.
-6. If all checks pass, attendance is saved to Google Sheets and the student sees confirmation. The student does not need to type their name or batch.
+### Faculty
+1. Open the website on the faculty laptop.
+2. Unlock faculty access once on that browser. The browser remembers the key for future lectures.
+3. On first use only, set the college location while physically at the teaching venue and allow browser location access.
+4. Enter the lecture name and date, then click **Generate QR code**.
+5. Download the QR image and place it on the final slide of the PowerPoint.
+6. Display the slide. The five-minute attendance window starts when the first student scans the QR.
+7. Watch the live register. It refreshes automatically and sorts roll numbers in ascending order.
 
-## Included
+### Students
+1. Scan the QR shown on the final lecture slide.
+2. Enter only their roll number.
+3. Allow location access and tap **Verify location & submit**.
+4. If their GPS location is within the configured campus radius and the five-minute window is open, their roll number is recorded.
 
-- `index.html`, `styles.css`, `app.js`: responsive student and faculty portal.
-- `apps-script/Code.gs`: backend validation, session management, rotating QR nonces, GPS geofence, duplicate prevention and reports.
-- `apps-script/appsscript.json`: Apps Script project manifest.
-- `.github/workflows/deploy-pages.yml`: automatic GitHub Pages deployment workflow.
+The register contains only **S. No.** and **Roll number**. Duplicate roll numbers within the same lecture are rejected.
 
-## One-time backend setup (Google account authorization required)
+## Files
 
-1. Open [Google Apps Script](https://script.google.com/) and create a project named **BJMC Attendance Backend**.
-2. Replace the default `Code.gs` with the contents of [apps-script/Code.gs](apps-script/Code.gs) in this repository.
-3. In Project Settings, enable **Show "appsscript.json" manifest file**, then replace it with [apps-script/appsscript.json](apps-script/appsscript.json).
-4. Save, select the `setup` function and click **Run**. Authorize Google Sheets access. In the execution log, copy the generated spreadsheet URL and **FACULTY KEY**. Keep the faculty key private.
-5. In the created spreadsheet, open the `Students` tab and add student records under the existing headers:
+- `index.html`, `styles.css`, `app.js`: website.
+- `apps-script/Code.gs`: Google Apps Script backend and Google Sheets setup.
+- `apps-script/appsscript.json`: Apps Script V8 manifest.
+- `.github/workflows/deploy-pages.yml`: automatic GitHub Pages deployment.
 
-   | RollNumber | StudentName | Batch | Active |
-   |---|---|---|---|
-   | 23MBBS001 | Example Student | A | TRUE |
+## One-time Google backend setup
 
-   Each roll number must be unique. Set `Active` to `TRUE`. Batch must match the faculty session batch, or select `All` when starting a session.
-6. In Apps Script **Project Settings → Script Properties**, add these two values using coordinates verified at the actual teaching venue:
-   - `COLLEGE_LATITUDE`
-   - `COLLEGE_LONGITUDE`
+This step must be completed in the owner's Google account. The Google Apps Script project creates and owns the attendance spreadsheet.
 
-   `SPREADSHEET_ID` and `ADMIN_KEY` are created automatically by `setup()`. Do not overwrite them. Do not use guessed coordinates.
-7. Select **Deploy → New deployment → Web app**. Set **Execute as: Me** and **Who has access: Anyone** (or the broadest setting allowed by your institution). Deploy and copy the URL ending in `/exec`.
-8. In the repository, edit `app.js` and replace `PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE` with the deployed `/exec` URL. This endpoint URL is not the faculty password. Commit the change.
-9. Do not put the faculty key, student roster or spreadsheet data in GitHub.
+1. Open [Google Apps Script](https://script.google.com/) and create a new project named **BJMC Attendance**.
+2. Open this repository's [apps-script/Code.gs](apps-script/Code.gs), copy its full contents and paste them into the Apps Script editor, replacing the starter code.
+3. Save. Select the function `setup` and click **Run**. Google will ask you to authorize the script to create and manage its spreadsheet. Approve the request.
+4. Open the execution log. Copy the **FACULTY ACCESS CODE** and keep it private. The log also shows the newly created Google Sheet.
+5. In Apps Script, select **Deploy → New deployment → Web app**:
+   - Execute as: **Me**
+   - Who has access: **Anyone** (or the broadest access setting permitted by your institution)
+   - Click **Deploy**, authorize if asked, and copy the URL ending in `/exec`.
+6. Send that `/exec` URL to the project maintainer so it can be added to `app.js`. Do not send the faculty access code.
+7. Once the URL is added and the website redeploys, open the website on the faculty laptop and enter the faculty access code once.
 
-## GitHub Pages setup (one-time)
+## One-time campus location setup
 
-1. Open the repository **Settings → Pages**.
-2. Under **Build and deployment → Source**, choose **GitHub Actions**.
-3. The workflow in `.github/workflows/deploy-pages.yml` will deploy the site when changes are pushed to `main`.
-4. The public site URL is `https://vinitjani18-afk.github.io/bjmc-attendance/`.
+After backend setup, open the website on a device that is physically at the teaching venue. Unlock faculty access and click **Set college location**. Allow precise browser location access. The backend saves this single reference point and uses a default **150-metre** radius. It does not continuously track the faculty device.
 
-## How to take attendance
+## QR timing and attendance rules
 
-1. Open the website URL without query parameters on the faculty computer.
-2. Sign in with the private faculty key from the Apps Script setup log.
-3. Select lecture topic, batch, attendance duration and GPS radius; click **Create session & generate QR**.
-4. Project the large QR code on the screen.
-5. Students scan it, enter only their roll number, allow location permission and submit. The student name and batch are looked up from the registered roster.
-6. Faculty can watch the register update and export recent records as CSV. End the session after the attendance window.
+- Each QR is unique to one lecture and remains unchanged so it can be embedded in a PowerPoint.
+- The server starts the 5-minute countdown on the first student scan. Creating or downloading the QR does not start the timer.
+- The server rejects attendance after 5 minutes.
+- The QR works only on the lecture date entered by faculty.
+- GPS must report accuracy of 75 metres or better and the reported point must be within 150 metres of the saved campus point.
+- Each roll number can be recorded once per lecture.
+- The register is fetched from the server and sorted in the browser using numeric-aware ascending order.
 
-## QR and GPS behaviour
+## Important limitations and privacy
 
-- QR refreshes every 5 minutes. The immediately previous QR token is accepted for a short 60-second grace period to allow students time to scan and submit as the QR refreshes.
-- Attendance session duration can be 5, 10, 15 or 20 minutes.
-- GPS radius options are 100, 150, 200 or 250 metres.
-- Browser location accuracy must be 75 metres or better.
-- The backend rejects wrong roll numbers, inactive students, wrong batches, duplicate submissions, expired QR tokens, closed sessions and locations outside the configured radius.
+This first version does not check roll numbers against a student master roster; it accepts a syntactically valid roll number once per lecture. A student could therefore enter another person's roll number. Faculty should cross-check the final register when needed.
 
-## Pilot and limitations
+GPS checks proximity to the saved campus point, not presence in a particular classroom. GPS accuracy varies indoors and can be spoofed; it is a deterrent, not proof of identity or physical presence. Tell students what location data is collected, obtain departmental/institutional approval, and use a manual correction process for GPS failures.
 
-Test with dummy records and a small group before official use. GPS is only a proximity signal: accuracy varies by phone and environment, and location can be spoofed. A campus geofence cannot prove presence in a particular classroom. Keep a faculty verification and manual correction process; obtain departmental/institutional approval and inform students about the collection and retention of location data.
+Attendance and the submitted GPS coordinates are stored in the Google Sheet owned by the account that runs setup. Keep the spreadsheet private and the faculty access code confidential. Do not put student data or the faculty access code in this public GitHub repository.
 
-The first release stores attendance and offers recent-record CSV export. It does not yet implement official percentage calculations, leave/late rules, student-facing attendance history or an audit trail for faculty edits. Google Apps Script quotas and execution limits apply.
+## GitHub Pages
 
+The site is published at:
 
-## Deployment status
-The repository uses the GitHub Actions workflow at `.github/workflows/deploy-pages.yml`. Pushes to `main` trigger a fresh Pages deployment.
+https://vinitjani18-afk.github.io/bjmc-attendance/
+
+The repository workflow deploys the static frontend whenever a change is pushed to `main`.
