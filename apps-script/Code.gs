@@ -34,6 +34,9 @@ function setup() {
 
   ensureSheet_(ss, BJMC.SESSIONS, SESSION_HEADERS);
   ensureSheet_(ss, BJMC.ATTENDANCE, ATTENDANCE_HEADERS);
+  ss.setSpreadsheetTimeZone('Asia/Kolkata');
+  const defaultSheet = ss.getSheetByName('Sheet1');
+  if (defaultSheet && ss.getSheets().length > 2) ss.deleteSheet(defaultSheet);
 
   const key = props.getProperty(BJMC.FACULTY_KEY) || (newToken_() + newToken_());
   props.setProperty(BJMC.FACULTY_KEY, key);
