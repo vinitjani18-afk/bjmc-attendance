@@ -93,7 +93,7 @@ const context = {
     }
   },
   Utilities: {
-    getUuid: () => 'uuid-' + String(++nextUuid).padStart(8, '0'),
+    getUuid: () => '00000000-0000-4000-8000-' + String(++nextUuid).padStart(12, '0'),
     formatDate: (date, zone, pattern) => {
       if (pattern !== 'yyyy-MM-dd') throw new Error('Unexpected date pattern: ' + pattern);
       const parts = new Intl.DateTimeFormat('en-CA', {
