@@ -19,6 +19,11 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Check JavaScript syntax
+        run: |
+          node --check app.js
+          cp apps-script/Code.gs /tmp/bjmc-backend.js
+          node --check /tmp/bjmc-backend.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
