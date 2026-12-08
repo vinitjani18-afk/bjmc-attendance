@@ -18,9 +18,9 @@ run_tag="$GITHUB_RUN_ID"
 if [[ -z "$run_tag" ]]; then run_tag="local"; fi
 request_id="bjmc_smoke_"$run_tag"_$(date +%s)"
 callback="bjmcCallback_smoke_"$run_tag"_$(date +%s)"
-payload="{\"requestId\":\"$request_id\",\"action\":\"studentOpenSession\",\"sessionId\":\"no-such-session-$request_id\",\"token\":\"invalid\"}"
+payload="{\"requestId\":\"$request_id\",\"action\":\"adminVerify\",\"facultyKey\":\"intentionally-invalid-smoke-test-key\"}"
 
-# This intentionally addresses a nonexistent session. It must not change Sheets.
+# This intentionally supplies an invalid faculty key. It does not alter attendance or reveal the real key.
 curl -fsS --max-time 30 \
   -X POST \
   -H "Content-Type: text/plain;charset=UTF-8" \
@@ -39,8 +39,8 @@ for attempt in $(seq 1 20); do
     continue
   fi
 
-  if [[ "$response" == *"$callback("* && "$response" == *"This lecture QR is not recognised."* ]]; then
-    echo "PASS: live POST handler executed Apps Script session lookup"
+  if [[ "$response" == *"$callback("* && "$response" == *"Faculty access code is incorrect."* ]]; then
+    echo "PASS: live POST handler executed faculty-key verification"
     echo "PASS: live one-time JSONP result polling returned the expected safe error"
     exit 0
   fi
