@@ -283,6 +283,16 @@ function verifySessionToken_(session, token) {
   }
 }
 
+function acquireAttendanceLock_() {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(30000);
+    return lock;
+  } catch (error) {
+    throw new Error('The attendance server is busy because several students are scanning or submitting together. Wait a few seconds and retry.');
+  }
+}
+
 function closeIfExpired_(found, now) {
   const session = found.data;
   if (String(session.Status) === 'ACTIVE' &&
@@ -293,12 +303,37 @@ function closeIfExpired_(found, now) {
 }
 
 function openSession_(r) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  // Most students arrive after the first scan. An already-active session is
+  // read-only, so do not make every student wait for the global script lock.
+  let found = findSession_(r.sessionId);
+  verifySessionToken_(found.data, r.token);
+  let now = new Date();
+  ensureLectureDateIsToday_(found.data.LectureDate);
+  closeIfExpired_(found, now);
+
+  if (String(found.data.Status) === 'ACTIVE' && found.data.ExpiresAt) {
+    const expiresAt = new Date(found.data.ExpiresAt).getTime();
+    if (expiresAt > now.getTime()) {
+      return {
+        lectureName: String(found.data.LectureName),
+        lectureDate: normaliseStoredDate_(found.data.LectureDate),
+        expiresAt: expiresAt,
+        remainingSeconds: Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000))
+      };
+    }
+  }
+
+  if (String(found.data.Status) !== 'WAITING') {
+    throw new Error('The five-minute attendance window has closed.');
+  }
+
+  // Only the first-scan transition needs an exclusive lock. Re-read the row
+  // after acquiring it because another student may have activated the session.
+  const lock = acquireAttendanceLock_();
   try {
-    const found = findSession_(r.sessionId);
+    found = findSession_(r.sessionId);
     verifySessionToken_(found.data, r.token);
-    const now = new Date();
+    now = new Date();
     ensureLectureDateIsToday_(found.data.LectureDate);
     closeIfExpired_(found, now);
 
@@ -311,16 +346,20 @@ function openSession_(r) {
       found.data.ExpiresAt = expires;
     }
 
-    if (String(found.data.Status) !== 'ACTIVE') {
+    if (String(found.data.Status) !== 'ACTIVE' || !found.data.ExpiresAt) {
       throw new Error('The five-minute attendance window has closed.');
     }
+
     const expiresAt = new Date(found.data.ExpiresAt).getTime();
-    const remainingSeconds = Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000));
+    if (expiresAt <= now.getTime()) {
+      closeIfExpired_(found, now);
+      throw new Error('The five-minute attendance window has closed.');
+    }
     return {
       lectureName: String(found.data.LectureName),
       lectureDate: normaliseStoredDate_(found.data.LectureDate),
       expiresAt: expiresAt,
-      remainingSeconds: remainingSeconds
+      remainingSeconds: Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000))
     };
   } finally {
     lock.releaseLock();
@@ -375,8 +414,30 @@ function distanceMetres_(lat1, lon1, lat2, lon2) {
 }
 
 function markAttendance_(r) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  // Validate input and GPS before taking the shared lock. These checks do not
+  // touch shared state and can safely run in parallel for different students.
+  const rollNumber = normaliseRoll_(r.rollNumber);
+  const latitude = Number(r.latitude);
+  const longitude = Number(r.longitude);
+  const accuracy = Number(r.accuracy);
+  if (![latitude, longitude, accuracy].every(Number.isFinite) ||
+      latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+    throw new Error('Location data is invalid. Please retry.');
+  }
+  if (accuracy <= 0 || accuracy > BJMC.MAX_GPS_ACCURACY_METRES) {
+    throw new Error('GPS accuracy is too low. Move near a window or outdoors and retry.');
+  }
+
+  const campus = campusCoordinates_();
+  const distance = distanceMetres_(latitude, longitude, campus.latitude, campus.longitude);
+  if (distance > campus.radiusMetres) {
+    throw new Error('You are outside the college attendance area (' +
+      Math.round(distance) + ' m away; limit ' + campus.radiusMetres + ' m).');
+  }
+
+  // The lock protects only the session transition (when needed), duplicate
+  // check, and final append. Re-reading inside the lock closes race conditions.
+  const lock = acquireAttendanceLock_();
   try {
     const found = findSession_(r.sessionId);
     verifySessionToken_(found.data, r.token);
@@ -384,30 +445,21 @@ function markAttendance_(r) {
     ensureLectureDateIsToday_(found.data.LectureDate);
     closeIfExpired_(found, now);
 
-    // A direct submit also starts the timer if a client did not call openSession first.
+    // A direct submit can still start a WAITING session, although the normal
+    // student flow starts it on the first QR scan.
     if (String(found.data.Status) === 'WAITING') {
       const expires = new Date(now.getTime() + BJMC.WINDOW_SECONDS * 1000);
       found.sheet.getRange(found.rowNumber, 6, 1, 3)
         .setValues([['ACTIVE', now, expires]]);
       found.data.Status = 'ACTIVE';
+      found.data.StartedAt = now;
       found.data.ExpiresAt = expires;
     }
+
     if (String(found.data.Status) !== 'ACTIVE' ||
         !found.data.ExpiresAt ||
         new Date(found.data.ExpiresAt).getTime() <= now.getTime()) {
       throw new Error('Attendance is closed. The five-minute window has ended.');
-    }
-
-    const rollNumber = normaliseRoll_(r.rollNumber);
-    const latitude = Number(r.latitude);
-    const longitude = Number(r.longitude);
-    const accuracy = Number(r.accuracy);
-    if (![latitude, longitude, accuracy].every(Number.isFinite) ||
-        latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
-      throw new Error('Location data is invalid. Please retry.');
-    }
-    if (accuracy <= 0 || accuracy > BJMC.MAX_GPS_ACCURACY_METRES) {
-      throw new Error('GPS accuracy is too low. Move near a window or outdoors and retry.');
     }
 
     const attendanceSheet = sheet_(BJMC.ATTENDANCE);
@@ -417,13 +469,6 @@ function markAttendance_(r) {
       String(item.RollNumber).toUpperCase() === rollNumber
     );
     if (duplicate) throw new Error('Attendance for this roll number is already recorded.');
-
-    const campus = campusCoordinates_();
-    const distance = distanceMetres_(latitude, longitude, campus.latitude, campus.longitude);
-    if (distance > campus.radiusMetres) {
-      throw new Error('You are outside the college attendance area (' +
-        Math.round(distance) + ' m away; limit ' + campus.radiusMetres + ' m).');
-    }
 
     attendanceSheet.appendRow([
       now,
