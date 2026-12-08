@@ -6,8 +6,8 @@ const HEADERS = {
   Attendance: ['Timestamp','SessionId','RollNumber','StudentName','Batch','Subject','Latitude','Longitude','AccuracyMetres','DistanceMetres','Status']
 };
 const MAX_ACCURACY_METRES = 75;
-const CURRENT_NONCE_SECONDS = 90;
-const PREVIOUS_NONCE_GRACE_SECONDS = 30;
+const CURRENT_NONCE_SECONDS = 330;
+const PREVIOUS_NONCE_GRACE_SECONDS = 60;
 
 function setup() {
   const props = PropertiesService.getScriptProperties();
