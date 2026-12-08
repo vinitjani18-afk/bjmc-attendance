@@ -156,7 +156,8 @@ function newToken_() {
 
 function safeText_(value, maxLength, label) {
   const text = String(value == null ? '' : value).trim();
-  if (!text || text.length > maxLength || /[<>\\u0000-\\u001f]/.test(text) ||
+  if (!text || text.length > maxLength || text.indexOf('<') !== -1 ||
+      text.indexOf('>') !== -1 || text.indexOf('\\n') !== -1 || text.indexOf('\\r') !== -1 ||
       /^[=+@]/.test(text)) {
     throw new Error('Enter a valid ' + label + '.');
   }
@@ -228,6 +229,7 @@ function openSession_(r) {
     const found = findSession_(r.sessionId);
     verifySessionToken_(found.data, r.token);
     const now = new Date();
+    ensureLectureDateIsToday_(found.data.LectureDate);
     closeIfExpired_(found, now);
 
     if (String(found.data.Status) === 'WAITING') {
@@ -309,6 +311,7 @@ function markAttendance_(r) {
     const found = findSession_(r.sessionId);
     verifySessionToken_(found.data, r.token);
     const now = new Date();
+    ensureLectureDateIsToday_(found.data.LectureDate);
     closeIfExpired_(found, now);
 
     // A direct submit also starts the timer if a client did not call openSession first.
