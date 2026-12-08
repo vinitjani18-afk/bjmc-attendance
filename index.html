@@ -1,1 +1,68 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BJMC Attendance</title></head><body><main><h1>BJMC Attendance</h1><p>Department of Pathology · Undergraduate Attendance Portal</p><p>Website deployment is being configured.</p></main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12345a">
+  <meta name="description" content="BJMC Pathology Department UG attendance portal">
+  <title>BJMC Attendance | Department of Pathology</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-mark" aria-hidden="true">BJ</div>
+    <div class="brand-copy">
+      <div class="brand-title">BJMC Attendance</div>
+      <div class="brand-subtitle">Department of Pathology · Undergraduate Teaching</div>
+    </div>
+    <span class="header-tag">FACULTY PORTAL</span>
+  </header>
+  <main class="page-shell">
+    <section id="student-view" class="panel student-panel hidden">
+      <div class="eyebrow">STUDENT ATTENDANCE</div><h1>Mark your attendance</h1>
+      <p class="muted">Enter your registered roll number and verify your location while you are present in the teaching area.</p>
+      <div id="student-session-info" class="session-banner">Checking lecture session…</div>
+      <form id="attendance-form" class="stack">
+        <label for="roll-number">University / college roll number</label>
+        <input id="roll-number" name="rollNumber" type="text" maxlength="40" autocomplete="off" placeholder="e.g. 23MBBS001" required>
+        <button id="mark-button" class="button primary" type="submit">Verify location & mark attendance</button>
+      </form>
+      <div id="student-message" class="notice" role="status" aria-live="polite"></div>
+      <div class="privacy-note"><span class="lock">●</span> Location is requested only when you submit attendance. It is not tracked in the background.</div>
+    </section>
+    <section id="faculty-view" class="hidden">
+      <div class="welcome-row"><div><div class="eyebrow">FACULTY CONSOLE</div><h1>Attendance dashboard</h1><p class="muted">Create a lecture session, display its rotating QR code and review attendance.</p></div><div class="faculty-pill"><span class="status-dot"></span> Faculty access</div></div>
+      <section id="login-card" class="panel narrow-panel">
+        <h2>Faculty sign in</h2><p class="muted small">Enter the private faculty key generated during backend setup. Do not share this key with students.</p>
+        <form id="login-form" class="stack"><label for="admin-key">Faculty access key</label><input id="admin-key" type="password" autocomplete="current-password" placeholder="Enter faculty key" required><button class="button primary" type="submit">Open dashboard</button></form>
+        <div id="login-message" class="notice" role="status"></div>
+      </section>
+      <div id="dashboard" class="hidden dashboard-grid">
+        <section class="panel create-panel">
+          <div class="section-heading"><div><div class="eyebrow">NEW LECTURE</div><h2>Create attendance session</h2></div><span class="step-number">01</span></div>
+          <form id="session-form" class="stack">
+            <label for="subject">Subject / lecture topic</label><input id="subject" type="text" maxlength="100" placeholder="e.g. General Pathology – Inflammation" required>
+            <div class="form-two-col"><div class="stack compact-stack"><label for="batch">Batch</label><input id="batch" type="text" maxlength="40" value="All" placeholder="e.g. Batch A"></div><div class="stack compact-stack"><label for="duration">Attendance window</label><select id="duration"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="20">20 minutes</option></select></div></div>
+            <div class="form-two-col"><div class="stack compact-stack"><label for="radius">GPS radius</label><select id="radius"><option value="100">100 metres</option><option value="150" selected>150 metres</option><option value="200">200 metres</option><option value="250">250 metres</option></select></div><div class="stack compact-stack"><label for="rotation">QR refresh</label><select id="rotation" disabled><option>Every 25 seconds</option></select></div></div>
+            <button class="button primary" type="submit">Create session & generate QR</button>
+          </form><div id="session-message" class="notice" role="status"></div>
+        </section>
+        <section id="active-session-card" class="panel qr-panel hidden">
+          <div class="section-heading"><div><div class="eyebrow">LIVE SESSION</div><h2 id="active-subject">Attendance QR</h2></div><span class="live-badge"><span class="pulse-dot"></span> LIVE</span></div>
+          <div class="qr-layout"><div id="qrcode" class="qr-code" aria-label="Rotating attendance QR code"></div><div class="qr-details"><div class="detail-label">QR refreshes in</div><div id="qr-countdown" class="countdown">25s</div><div class="detail-label">Session closes in</div><div id="session-countdown" class="session-time">—</div><p class="small muted">Keep this screen visible to students. A forwarded or expired QR will not be accepted.</p></div></div>
+          <div class="session-meta" id="session-meta"></div><button id="end-session-button" class="button danger-outline" type="button">End attendance session</button>
+        </section>
+        <section class="panel records-panel">
+          <div class="section-heading"><div><div class="eyebrow">LIVE REGISTER</div><h2>Recent attendance</h2></div><button id="refresh-button" class="button secondary small-button" type="button">Refresh</button></div>
+          <div class="stats-row"><div class="stat-card"><span class="stat-label">Today's entries</span><strong id="today-count">0</strong></div><div class="stat-card"><span class="stat-label">Active sessions</span><strong id="active-count">0</strong></div></div>
+          <div class="table-wrap"><table><thead><tr><th>Time</th><th>Roll no.</th><th>Student</th><th>Batch</th><th>Lecture</th><th>GPS</th></tr></thead><tbody id="attendance-rows"><tr><td colspan="6" class="empty-cell">No attendance records loaded.</td></tr></tbody></table></div>
+          <div class="table-actions"><span id="records-updated" class="small muted">Not refreshed yet</span><button id="export-button" class="button secondary small-button" type="button">Export CSV</button></div>
+        </section>
+      </div>
+    </section>
+    <section class="footer-note"><span>BJMC · Department of Pathology</span><span>Attendance records are subject to faculty verification.</span></section>
+  </main>
+</body>
+</html>
