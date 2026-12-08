@@ -93,6 +93,13 @@ function getPosition() {
     );
   });
 }
+function localISODate() {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return year + '-' + month + '-' + day;
+}
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -185,7 +192,7 @@ async function verifySavedFacultyKey() {
     await callApi('adminVerify', { facultyKey });
     $('unlock-card').classList.add('hidden');
     $('faculty-tools').classList.remove('hidden');
-    $('lecture-date').value = new Date().toLocaleDateString('en-CA');
+    $('lecture-date').value = localISODate();
     await checkCampusLocation();
   } catch (_) {
     localStorage.removeItem('bjmcFacultyKey');
@@ -204,7 +211,7 @@ $('unlock-form').addEventListener('submit', async (event) => {
     localStorage.setItem('bjmcFacultyKey', facultyKey);
     $('unlock-card').classList.add('hidden');
     $('faculty-tools').classList.remove('hidden');
-    $('lecture-date').value = new Date().toLocaleDateString('en-CA');
+    $('lecture-date').value = localISODate();
     await checkCampusLocation();
   } catch (error) {
     notice('unlock-message', error.message, 'error');
