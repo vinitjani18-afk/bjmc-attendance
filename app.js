@@ -1,38 +1,48 @@
-/* BJMC Attendance frontend. Configure API_URL after deploying apps-script/Code.gs. */
+/* BJMC Attendance — minimal projector QR workflow */
 const API_URL = 'PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE';
-const QR_REFRESH_SECONDS = 300;
-const MAX_LOCATION_ACCURACY_METRES = 75;
+const QR_WINDOW_SECONDS = 300;
+const MAX_GPS_ACCURACY_METRES = 75;
 
 const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(window.location.search);
-const studentSessionId = params.get('session');
-const studentNonce = params.get('nonce');
-let adminKey = sessionStorage.getItem('bjmcFacultyKey') || '';
-let activeSession = null;
-let qrTimer = null;
-let sessionTimer = null;
-let refreshTimer = null;
-let countdown = QR_REFRESH_SECONDS;
-let latestRecords = [];
-let requestCounter = 0;
-let rotatingQr = false;
+const params = new URLSearchParams(location.search);
+const studentMode = params.has('s');
+const studentSessionId = params.get('s') || '';
+const studentToken = params.get('t') || '';
+let facultyKey = localStorage.getItem('bjmcFacultyKey') || '';
+let currentSessionId = '';
+let currentToken = '';
+let currentExpiresAt = 0;
+let timerInterval = null;
+let pollInterval = null;
+let qrInstance = null;
 
-function setNotice(id, message, type = '') {
-  const el = $(id); el.textContent = message; el.className = `notice ${type}`.trim();
+function notice(id, message, type = '') {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = message;
+  el.className = ('notice ' + type).trim();
 }
-function apiReady() { return API_URL.startsWith('https://script.google.com/macros/s/'); }
-
-// Apps Script returns a short HTML response into a hidden iframe and posts the result to its parent.
+function apiReady() {
+  return API_URL.startsWith('https://script.google.com/macros/s/');
+}
 function callApi(action, data = {}) {
   return new Promise((resolve, reject) => {
-    if (!apiReady()) { reject(new Error('Backend URL is not configured. The faculty administrator must complete backend setup.')); return; }
-    const requestId = `req_${Date.now()}_${++requestCounter}`;
-    const payload = JSON.stringify({ requestId, action, ...data });
+    if (!apiReady()) {
+      reject(new Error('Google backend has not been connected yet.'));
+      return;
+    }
+    const requestId = 'bjmc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
     const frame = document.createElement('iframe');
-    frame.name = `api_frame_${requestCounter}`; frame.className = 'hidden-frame'; frame.title = 'Backend response';
+    frame.name = 'bjmc_frame_' + requestId;
+    frame.title = 'Attendance server response';
+    frame.className = 'hidden-frame';
     document.body.appendChild(frame);
-    let timeout;
-    const cleanup = () => { if (timeout) clearTimeout(timeout); window.removeEventListener('message', onMessage); frame.remove(); };
+    let timeoutId;
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      window.removeEventListener('message', onMessage);
+      frame.remove();
+    };
     const onMessage = (event) => {
       if (event.source !== frame.contentWindow || !event.data || event.data.requestId !== requestId) return;
       cleanup();
@@ -40,135 +50,303 @@ function callApi(action, data = {}) {
       else reject(new Error(event.data.error || 'Request failed.'));
     };
     window.addEventListener('message', onMessage);
-    timeout = window.setTimeout(() => { cleanup(); reject(new Error('The server did not respond. Check the Apps Script deployment and try again.')); }, 20000);
+    timeoutId = setTimeout(() => {
+      cleanup();
+      reject(new Error('The Google backend did not respond. Please retry.'));
+    }, 20000);
     const form = document.createElement('form');
-    form.method = 'POST'; form.action = API_URL; form.target = frame.name; form.style.display = 'none';
-    const input = document.createElement('input'); input.type = 'hidden'; input.name = 'payload'; input.value = payload;
-    form.appendChild(input); document.body.appendChild(form); form.submit(); form.remove();
+    form.method = 'POST';
+    form.action = API_URL;
+    form.target = frame.name;
+    form.style.display = 'none';
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'payload';
+    input.value = JSON.stringify({ requestId, action, ...data });
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
   });
-}
-
-function showStudentView() {
-  $('student-view').classList.remove('hidden'); $('faculty-view').classList.add('hidden');
-  if (!studentSessionId || !studentNonce) {
-    $('student-session-info').textContent = 'This attendance QR is incomplete. Scan the latest QR displayed by faculty.';
-    $('attendance-form').classList.add('hidden'); return;
-  }
-  $('student-session-info').textContent = 'Enter your registered roll number below. Your location is checked before attendance is recorded.';
-}
-function showFacultyView() {
-  $('faculty-view').classList.remove('hidden'); $('student-view').classList.add('hidden');
-  if (adminKey) $('admin-key').value = adminKey;
 }
 function getPosition() {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) { reject(new Error('This browser does not support location verification.')); return; }
+    if (!navigator.geolocation) {
+      reject(new Error('Location services are not supported by this browser.'));
+      return;
+    }
     navigator.geolocation.getCurrentPosition(
-      (position) => resolve({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy }),
+      (position) => resolve({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy
+      }),
       (error) => {
-        const messages = { 1: 'Location permission was denied. Allow location access in your browser settings and retry.', 2: 'Your location could not be determined. Move to an open area and retry.', 3: 'Location request timed out. Please retry.' };
-        reject(new Error(messages[error.code] || 'Unable to obtain your location.'));
-      }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+        const messages = {
+          1: 'Location permission was blocked. Allow location access and retry.',
+          2: 'Your location could not be found. Move near a window or outdoors and retry.',
+          3: 'Location request timed out. Please retry.'
+        };
+        reject(new Error(messages[error.code] || 'Could not get your location.'));
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
     );
   });
 }
-
-$('attendance-form').addEventListener('submit', async (event) => {
-  event.preventDefault(); const button = $('mark-button'); const rollNumber = $('roll-number').value.trim();
-  if (!rollNumber) return;
-  button.disabled = true; button.textContent = 'Checking location…';
-  setNotice('student-message', 'Requesting your current location. Please allow location access.');
-  try {
-    const position = await getPosition();
-    if (position.accuracy > MAX_LOCATION_ACCURACY_METRES) throw new Error(`GPS accuracy is currently ${Math.round(position.accuracy)} m. We need ${MAX_LOCATION_ACCURACY_METRES} m or better. Move to an open area and retry.`);
-    button.textContent = 'Submitting attendance…';
-    const result = await callApi('markAttendance', { sessionId: studentSessionId, nonce: studentNonce, rollNumber, latitude: position.latitude, longitude: position.longitude, accuracy: position.accuracy });
-    $('attendance-form').classList.add('hidden'); $('student-session-info').textContent = result.subject || 'Attendance submitted';
-    setNotice('student-message', `Attendance recorded for ${result.studentName} (${result.rollNumber}) at ${result.time}.`, 'success');
-  } catch (error) { setNotice('student-message', error.message, 'error'); button.disabled = false; button.textContent = 'Verify location & mark attendance'; }
-});
-
-$('login-form').addEventListener('submit', async (event) => {
-  event.preventDefault(); const key = $('admin-key').value.trim(); const button = event.submitter; if (button) button.disabled = true;
-  try {
-    await callApi('adminGetReport', { adminKey: key }); adminKey = key; sessionStorage.setItem('bjmcFacultyKey', key);
-    $('login-card').classList.add('hidden'); $('dashboard').classList.remove('hidden'); setNotice('login-message', ''); await refreshReport();
-  } catch (error) { setNotice('login-message', error.message, 'error'); }
-  finally { if (button) button.disabled = false; }
-});
-
-$('session-form').addEventListener('submit', async (event) => {
-  event.preventDefault(); const button = event.submitter; if (button) button.disabled = true;
-  try {
-    if (activeSession) await endActiveSession(false);
-    const result = await callApi('adminStartSession', { adminKey, subject: $('subject').value.trim(), batch: $('batch').value.trim() || 'All', durationMinutes: Number($('duration').value), radiusMetres: Number($('radius').value) });
-    activeSession = result; $('active-session-card').classList.remove('hidden'); $('active-subject').textContent = result.subject;
-    $('session-meta').textContent = `Batch: ${result.batch} · Allowed radius: ${result.radiusMetres} m · Session ID: ${result.sessionId.slice(0, 8)}…`;
-    updateQr(result.nonce); startTimers(); await refreshReport(); setNotice('session-message', 'Attendance session created. Display the QR code to students.', 'success');
-  } catch (error) { setNotice('session-message', error.message, 'error'); }
-  finally { if (button) button.disabled = false; }
-});
-
-function makeStudentUrl(nonce) {
-  const url = new URL(window.location.href); url.search = '';
-  url.searchParams.set('session', activeSession.sessionId); url.searchParams.set('nonce', nonce); return url.toString();
+function formatTime(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
-function updateQr(nonce) {
-  const target = $('qrcode'); target.innerHTML = '';
-  if (typeof QRCode === 'undefined') { target.textContent = 'QR library unavailable. Check internet connection.'; return; }
-  new QRCode(target, { text: makeStudentUrl(nonce), width: 164, height: 164, colorDark: '#12345a', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
-  countdown = QR_REFRESH_SECONDS; $('qr-countdown').textContent = `${countdown}s`;
-}
-function startTimers() {
-  clearInterval(qrTimer); clearInterval(sessionTimer); clearInterval(refreshTimer);
-  qrTimer = setInterval(async () => {
-    if (!activeSession) return; countdown -= 1; $('qr-countdown').textContent = `${Math.max(0, countdown)}s`;
-    if (countdown <= 0 && !rotatingQr) {
-      rotatingQr = true;
-      try { const result = await callApi('adminRotateQr', { adminKey, sessionId: activeSession.sessionId }); updateQr(result.nonce); }
-      catch (error) { countdown = 5; setNotice('session-message', `QR refresh failed: ${error.message}`, 'error'); }
-      finally { rotatingQr = false; }
+function setTimer(el, expiresAt, expiredText = 'Closed') {
+  const update = () => {
+    const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+    el.textContent = left > 0 ? formatTime(left) : expiredText;
+    if (left <= 0 && timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
     }
-  }, 1000);
-  sessionTimer = setInterval(() => {
-    if (!activeSession) return; const seconds = Math.max(0, Math.floor((activeSession.expiresAt - Date.now()) / 1000));
-    $('session-countdown').textContent = `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-    if (seconds <= 0) { clearInterval(qrTimer); clearInterval(sessionTimer); $('session-countdown').textContent = 'Expired'; }
-  }, 1000);
-  refreshTimer = setInterval(refreshReport, 12000);
+  };
+  if (timerInterval) clearInterval(timerInterval);
+  update();
+  timerInterval = setInterval(update, 1000);
 }
-async function endActiveSession(showMessage = true) {
-  if (!activeSession) return;
-  try { await callApi('adminEndSession', { adminKey, sessionId: activeSession.sessionId }); }
-  finally { clearInterval(qrTimer); clearInterval(sessionTimer); clearInterval(refreshTimer); activeSession = null; $('active-session-card').classList.add('hidden'); if (showMessage) setNotice('session-message', 'Attendance session ended.', 'success'); }
+function showStudent() {
+  $('student-view').classList.remove('hidden');
+  $('faculty-view').classList.add('hidden');
+  if (!studentSessionId || !studentToken) {
+    $('student-lecture-name').textContent = 'Invalid attendance QR';
+    $('student-message').textContent = 'Please scan the QR code displayed in the lecture presentation.';
+    $('attendance-form').classList.add('hidden');
+    return;
+  }
+  $('student-message').textContent = 'Opening lecture attendance…';
+  openStudentSession();
 }
-$('end-session-button').addEventListener('click', async () => {
-  $('end-session-button').disabled = true;
-  try { await endActiveSession(true); await refreshReport(); }
-  catch (error) { setNotice('session-message', error.message, 'error'); }
-  finally { $('end-session-button').disabled = false; }
+async function openStudentSession() {
+  try {
+    const info = await callApi('studentOpenSession', { sessionId: studentSessionId, token: studentToken });
+    $('student-lecture-name').textContent = info.lectureName;
+    $('student-lecture-date').textContent = info.lectureDate;
+    $('student-message').textContent = 'Enter your roll number and submit before the timer ends.';
+    currentExpiresAt = info.expiresAt;
+    setTimer($('student-timer'), currentExpiresAt);
+  } catch (error) {
+    $('student-lecture-name').textContent = 'Attendance unavailable';
+    $('student-message').textContent = error.message;
+    $('attendance-form').classList.add('hidden');
+    $('student-timer').textContent = 'Closed';
+  }
+}
+$('attendance-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = $('mark-button');
+  const rollNumber = $('roll-number').value.trim();
+  if (!rollNumber) return;
+  button.disabled = true;
+  button.textContent = 'Checking GPS…';
+  notice('student-message', 'Please allow location access when your phone asks.');
+  try {
+    const location = await getPosition();
+    if (location.accuracy > MAX_GPS_ACCURACY_METRES) {
+      throw new Error('GPS accuracy is ' + Math.round(location.accuracy) +
+        ' metres. We need 75 metres or better. Move near a window or outdoors and retry.');
+    }
+    button.textContent = 'Submitting…';
+    const result = await callApi('studentMarkAttendance', {
+      sessionId: studentSessionId,
+      token: studentToken,
+      rollNumber,
+      latitude: location.latitude,
+      longitude: location.longitude,
+      accuracy: location.accuracy
+    });
+    $('attendance-form').classList.add('hidden');
+    if (timerInterval) clearInterval(timerInterval);
+    $('student-timer').textContent = 'Submitted';
+    notice('student-message', 'Attendance recorded for roll number ' + result.rollNumber + '.', 'success');
+  } catch (error) {
+    notice('student-message', error.message, 'error');
+    button.disabled = false;
+    button.textContent = 'Verify location & submit';
+  }
 });
-$('refresh-button').addEventListener('click', refreshReport);
-async function refreshReport() {
-  if (!adminKey) return;
-  try { const report = await callApi('adminGetReport', { adminKey }); latestRecords = report.records || []; $('today-count').textContent = report.todayCount ?? 0; $('active-count').textContent = report.activeSessionCount ?? 0; renderRecords(latestRecords); $('records-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`; }
-  catch (error) { setNotice('session-message', `Report refresh: ${error.message}`, 'error'); }
+
+function showFaculty() {
+  $('faculty-view').classList.remove('hidden');
+  $('student-view').classList.add('hidden');
+  if (!facultyKey) {
+    $('unlock-card').classList.remove('hidden');
+    return;
+  }
+  verifySavedFacultyKey();
 }
-function renderRecords(records) {
-  const tbody = $('attendance-rows'); tbody.innerHTML = '';
-  if (!records.length) { const tr = document.createElement('tr'); tr.innerHTML = '<td colspan="6" class="empty-cell">No attendance records yet.</td>'; tbody.appendChild(tr); return; }
-  records.forEach((record) => {
-    const tr = document.createElement('tr');
-    [record.time, record.rollNumber, record.studentName, record.batch, record.subject].forEach((value) => { const td = document.createElement('td'); td.textContent = value || '—'; tr.appendChild(td); });
-    const gps = document.createElement('td'); gps.textContent = `${Math.round(Number(record.distanceMetres) || 0)} m`; gps.className = Number(record.accuracy) <= MAX_LOCATION_ACCURACY_METRES ? 'gps-good' : 'gps-flag'; tr.appendChild(gps); tbody.appendChild(tr);
+async function verifySavedFacultyKey() {
+  try {
+    await callApi('adminVerify', { facultyKey });
+    $('unlock-card').classList.add('hidden');
+    $('faculty-tools').classList.remove('hidden');
+    $('lecture-date').value = new Date().toLocaleDateString('en-CA');
+    await checkCampusLocation();
+  } catch (_) {
+    localStorage.removeItem('bjmcFacultyKey');
+    facultyKey = '';
+    $('unlock-card').classList.remove('hidden');
+  }
+}
+$('unlock-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const code = $('faculty-code').value.trim();
+  const button = event.submitter;
+  if (button) button.disabled = true;
+  try {
+    await callApi('adminVerify', { facultyKey: code });
+    facultyKey = code;
+    localStorage.setItem('bjmcFacultyKey', facultyKey);
+    $('unlock-card').classList.add('hidden');
+    $('faculty-tools').classList.remove('hidden');
+    $('lecture-date').value = new Date().toLocaleDateString('en-CA');
+    await checkCampusLocation();
+  } catch (error) {
+    notice('unlock-message', error.message, 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
+});
+async function checkCampusLocation() {
+  try {
+    const result = await callApi('adminStatus', { facultyKey });
+    if (!result.campusConfigured) $('campus-location-box').classList.remove('hidden');
+    else $('campus-location-box').classList.add('hidden');
+  } catch (error) {
+    notice('campus-message', error.message, 'error');
+  }
+}
+$('set-campus-location').addEventListener('click', async () => {
+  const button = $('set-campus-location');
+  button.disabled = true;
+  button.textContent = 'Reading phone location…';
+  try {
+    const location = await getPosition();
+    if (location.accuracy > 100) throw new Error('GPS accuracy is too low to save the campus point. Retry outdoors.');
+    await callApi('adminSetCampusLocation', { facultyKey, ...location });
+    $('campus-location-box').classList.add('hidden');
+    notice('campus-message', 'College location saved. This is a one-time setup.', 'success');
+  } catch (error) {
+    notice('campus-message', error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Set college location';
+  }
+});
+$('create-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  if (button) button.disabled = true;
+  try {
+    const lectureName = $('lecture-name').value.trim();
+    const lectureDate = $('lecture-date').value;
+    const session = await callApi('adminCreateSession', { facultyKey, lectureName, lectureDate });
+    currentSessionId = session.sessionId;
+    currentToken = session.token;
+    $('qr-lecture-name').textContent = session.lectureName;
+    $('qr-lecture-date').textContent = session.lectureDate;
+    $('qr-card').classList.remove('hidden');
+    $('register-card').classList.remove('hidden');
+    $('qr-state').textContent = 'Waiting for first scan';
+    $('qr-state').className = 'state-pill waiting';
+    $('timer-value').textContent = '5:00';
+    $('timer-description').textContent = 'The five-minute timer starts automatically when the first student scans this QR code.';
+    renderQr(session.sessionId, session.token);
+    await refreshRegister();
+    if (pollInterval) clearInterval(pollInterval);
+    pollInterval = setInterval(refreshRegister, 3000);
+    notice('create-message', 'QR generated. Download it and add it to the last slide of your PowerPoint.', 'success');
+    $('qr-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (error) {
+    notice('create-message', error.message, 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
+});
+function renderQr(sessionId, token) {
+  const box = $('qrcode');
+  box.innerHTML = '';
+  const url = new URL(location.href);
+  url.search = '';
+  url.searchParams.set('s', sessionId);
+  url.searchParams.set('t', token);
+  qrInstance = new QRCode(box, {
+    text: url.toString(),
+    width: 260,
+    height: 260,
+    colorDark: '#12345a',
+    colorLight: '#ffffff',
+    correctLevel: QRCode.CorrectLevel.M
   });
 }
-$('export-button').addEventListener('click', () => {
-  if (!latestRecords.length) { alert('There are no attendance records to export.'); return; }
-  const columns = ['time','rollNumber','studentName','batch','subject','distanceMetres','accuracy','sessionId'];
-  const csv = [columns.join(','), ...latestRecords.map(row => columns.map(key => `"${String(row[key] ?? '').replace(/"/g, '""')}"`).join(','))].join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' }); const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob); link.download = `BJMC_Attendance_${new Date().toISOString().slice(0,10)}.csv`; link.click(); URL.revokeObjectURL(link.href);
+$('download-qr').addEventListener('click', () => {
+  const canvas = $('qrcode').querySelector('canvas');
+  const image = $('qrcode').querySelector('img');
+  let dataUrl = '';
+  if (canvas) dataUrl = canvas.toDataURL('image/png');
+  else if (image && image.src) dataUrl = image.src;
+  if (!dataUrl) {
+    notice('create-message', 'QR is still loading. Please try again.', 'error');
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = 'BJMC_Attendance_QR.png';
+  link.click();
 });
+async function refreshRegister() {
+  if (!currentSessionId || !facultyKey) return;
+  try {
+    const result = await callApi('adminGetSession', { facultyKey, sessionId: currentSessionId });
+    const rows = (result.attendance || []).slice().sort((a,b) =>
+      String(a.rollNumber).localeCompare(String(b.rollNumber), undefined, { numeric: true, sensitivity: 'base' })
+    );
+    const body = $('attendance-rows');
+    body.innerHTML = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td colspan="2" class="empty-cell">No students have submitted yet.</td>';
+      body.appendChild(tr);
+    } else {
+      rows.forEach((entry, index) => {
+        const tr = document.createElement('tr');
+        const serial = document.createElement('td');
+        const roll = document.createElement('td');
+        serial.textContent = String(index + 1);
+        roll.textContent = entry.rollNumber;
+        tr.appendChild(serial);
+        tr.appendChild(roll);
+        body.appendChild(tr);
+      });
+    }
+    $('present-count').textContent = String(rows.length);
+    if (result.status === 'WAITING') {
+      $('qr-state').textContent = 'Waiting for first scan';
+      $('qr-state').className = 'state-pill waiting';
+      $('timer-value').textContent = '5:00';
+      $('timer-description').textContent = 'Timer has not started yet.';
+    } else if (result.status === 'ACTIVE') {
+      $('qr-state').textContent = 'Attendance open';
+      $('qr-state').className = 'state-pill active';
+      $('timer-description').textContent = 'Attendance closes five minutes after the first scan.';
+      $('timer-value').textContent = formatTime(result.remainingSeconds);
+    } else {
+      $('qr-state').textContent = 'Attendance closed';
+      $('qr-state').className = 'state-pill closed';
+      $('timer-value').textContent = 'Closed';
+      $('timer-description').textContent = 'The five-minute attendance window has ended.';
+      if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
+    }
+    $('register-status').textContent = 'Automatically refreshed · Sorted by roll number in ascending order.';
+  } catch (error) {
+    $('register-status').textContent = error.message;
+  }
+}
 
-if (studentSessionId || params.has('session')) showStudentView(); else showFacultyView();
+if (studentMode) showStudent();
+else showFaculty();
