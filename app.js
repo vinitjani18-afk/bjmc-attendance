@@ -1,5 +1,5 @@
 /* BJMC Attendance — minimal projector QR workflow */
-const API_URL = 'PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE';
+const API_URL = 'https://script.google.com/macros/s/AKfycbwb_atGzZilLaVG9pN892iVx3HxHOUJLuXTAZGnPR4YTZqdxDGFbvDFVAq0Zf5r1xkN/exec';
 const QR_WINDOW_SECONDS = 300;
 const MAX_GPS_ACCURACY_METRES = 75;
 
