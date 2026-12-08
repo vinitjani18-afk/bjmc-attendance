@@ -54,6 +54,7 @@ class FakeSpreadsheet {
   deleteSheet(sheet) { this.sheets = this.sheets.filter(item => item !== sheet); }
   getSheets() { return this.sheets.slice(); }
   setSpreadsheetTimeZone(zone) { this.timeZone = zone; }
+  getId() { return this.id; }
   getUrl() { return 'https://docs.google.test/spreadsheets/d/' + this.id; }
 }
 
