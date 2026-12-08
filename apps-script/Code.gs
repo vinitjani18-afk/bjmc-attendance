@@ -20,7 +20,7 @@ const SESSION_HEADERS = [
 const ATTENDANCE_HEADERS = [
   'Timestamp', 'SessionId', 'LectureName', 'LectureDate',
   'RollNumber', 'Latitude', 'Longitude', 'AccuracyMetres',
-  'DistanceMetres', 'Status'
+  'DistanceMetres', 'Status', 'DeviceId'
 ];
 
 function setup() {
@@ -198,6 +198,19 @@ function rowsAsObjects_(sheet) {
       headers.forEach((header, index) => object[header] = row[index]);
       return object;
     });
+}
+
+function ensureAttendanceDeviceColumn_() {
+  const attendanceSheet = sheet_(BJMC.ATTENDANCE);
+  const lastColumn = Math.max(attendanceSheet.getLastColumn(), 1);
+  const headers = attendanceSheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(String);
+  if (headers.indexOf('DeviceId') === -1) {
+    const newColumn = lastColumn + 1;
+    attendanceSheet.getRange(1, newColumn).setValue('DeviceId')
+      .setFontWeight('bold').setBackground('#12345a').setFontColor('#ffffff');
+    attendanceSheet.autoResizeColumns(newColumn, 1);
+  }
+  return attendanceSheet;
 }
 
 function newToken_() {
@@ -417,6 +430,10 @@ function markAttendance_(r) {
   // Validate input and GPS before taking the shared lock. These checks do not
   // touch shared state and can safely run in parallel for different students.
   const rollNumber = normaliseRoll_(r.rollNumber);
+  const deviceId = String(r.deviceId || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(deviceId)) {
+    throw new Error('This browser has no valid saved device ID. Refresh the attendance page and try again.');
+  }
   const latitude = Number(r.latitude);
   const longitude = Number(r.longitude);
   const accuracy = Number(r.accuracy);
@@ -462,13 +479,22 @@ function markAttendance_(r) {
       throw new Error('Attendance is closed. The five-minute window has ended.');
     }
 
-    const attendanceSheet = sheet_(BJMC.ATTENDANCE);
+    const attendanceSheet = ensureAttendanceDeviceColumn_();
     const existing = rowsAsObjects_(attendanceSheet);
-    const duplicate = existing.some(item =>
+
+    const deviceAlreadyUsed = existing.some(item =>
+      String(item.SessionId) === String(found.data.SessionId) &&
+      String(item.DeviceId || '').trim().toLowerCase() === deviceId
+    );
+    if (deviceAlreadyUsed) {
+      throw new Error('This phone has already submitted attendance for this lecture. Only one roll number can be submitted per device.');
+    }
+
+    const duplicateRoll = existing.some(item =>
       String(item.SessionId) === String(found.data.SessionId) &&
       String(item.RollNumber).toUpperCase() === rollNumber
     );
-    if (duplicate) throw new Error('Attendance for this roll number is already recorded.');
+    if (duplicateRoll) throw new Error('Attendance for this roll number is already recorded.');
 
     attendanceSheet.appendRow([
       now,
@@ -480,7 +506,8 @@ function markAttendance_(r) {
       longitude,
       accuracy,
       distance,
-      'GPS_ACCEPTED'
+      'GPS_ACCEPTED',
+      deviceId
     ]);
     return { rollNumber: rollNumber };
   } finally {
