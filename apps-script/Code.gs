@@ -174,7 +174,7 @@ function normaliseRoll_(value) {
 
 function validDate_(value) {
   const date = String(value || '').trim();
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) throw new Error('Choose a valid lecture date.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Choose a valid lecture date.');
   const parsed = new Date(date + 'T00:00:00Z');
   if (isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
     throw new Error('Choose a valid lecture date.');
