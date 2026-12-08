@@ -55,11 +55,12 @@ After backend setup, open the website on a device that is physically at the teac
 - The QR works only on the lecture date entered by faculty.
 - GPS must report accuracy of 75 metres or better and the reported point must be within 150 metres of the saved campus point.
 - Each roll number can be recorded once per lecture.
+- Each browser-generated Device ID can submit only one roll number per lecture. The ID is stored in that browser's local storage and written to the `DeviceId` column in the Attendance sheet.
 - The register is fetched from the server and sorted in the browser using numeric-aware ascending order.
 
 ## Important limitations and privacy
 
-This first version does not check roll numbers against a student master roster; it accepts a syntactically valid roll number once per lecture. A student could therefore enter another person's roll number. Faculty should cross-check the final register when needed.
+This first version does not check roll numbers against a student master roster; it accepts a syntactically valid roll number once per lecture, but additionally limits each browser-generated Device ID to one roll number per lecture. The ID is random and stored in browser local storage. Clearing browser data, using private browsing, changing browsers or using another phone can generate a new ID, so this is a deterrent against casual repeat submissions, not proof of physical-device identity. A student could still enter another person's roll number from a different browser/device. Faculty should cross-check the final register when needed.
 
 GPS checks proximity to the saved campus point, not presence in a particular classroom. GPS accuracy varies indoors and can be spoofed; it is a deterrent, not proof of identity or physical presence. Tell students what location data is collected, obtain departmental/institutional approval, and use a manual correction process for GPS failures.
 
