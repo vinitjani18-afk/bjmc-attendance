@@ -188,7 +188,7 @@ function run() {
 
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
-    rollNumber: 'BAD/ROLL', latitude: 23.03, longitude: 72.58, accuracy: 10
+    rollNumber: 'BAD ROLL', latitude: 23.03, longitude: 72.58, accuracy: 10
   }), /valid roll number/);
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
