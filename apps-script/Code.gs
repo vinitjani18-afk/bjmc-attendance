@@ -157,8 +157,8 @@ function newToken_() {
 function safeText_(value, maxLength, label) {
   const text = String(value == null ? '' : value).trim();
   if (!text || text.length > maxLength || text.indexOf('<') !== -1 ||
-      text.indexOf('>') !== -1 || text.indexOf('\\n') !== -1 || text.indexOf('\\r') !== -1 ||
-      /^[=+@]/.test(text)) {
+      text.indexOf('>') !== -1 || text.indexOf(String.fromCharCode(10)) !== -1 ||
+      text.indexOf(String.fromCharCode(13)) !== -1 || /^[=+@]/.test(text)) {
     throw new Error('Enter a valid ' + label + '.');
   }
   return text;
@@ -180,6 +180,13 @@ function validDate_(value) {
     throw new Error('Choose a valid lecture date.');
   }
   return date;
+}
+
+function ensureLectureDateIsToday_(lectureDate) {
+  const today = Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
+  if (String(lectureDate) !== today) {
+    throw new Error('This QR is valid only on the lecture date selected by faculty.');
+  }
 }
 
 function createSession_(r) {
