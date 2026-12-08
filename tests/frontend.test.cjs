@@ -32,6 +32,11 @@ const scriptUrl = js.match(/const API_URL = '([^']+)'/);
 assert.ok(scriptUrl && scriptUrl[1].startsWith('https://script.google.com/macros/s/'),
   'Frontend must be connected to a deployed Apps Script URL');
 assert.ok(!scriptUrl[1].includes('PASTE_YOUR'), 'Backend URL placeholder must be removed');
+assert.match(js, /method: 'POST'/, 'Attendance payload must be sent in a POST body');
+assert.match(js, /mode: 'no-cors'/, 'Cross-origin POST must use simple no-CORS mode');
+assert.match(js, /body: JSON\.stringify\(\{ requestId, action, \.\.\.data \}\)/, 'Private attendance data must stay in the POST body');
+assert.match(js, /searchParams\.set\('pollId', requestId\)/, 'JSONP polling must use only a random request ID');
+assert.doesNotMatch(js, /searchParams\.set\('payload'/, 'Private attendance payload must not be placed in the URL');
 
 console.log('PASS HTML IDs are unique');
 console.log('PASS all JavaScript DOM references exist in HTML');
