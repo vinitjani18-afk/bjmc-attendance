@@ -228,7 +228,7 @@ function normaliseStoredDate_(value) {
     return Utilities.formatDate(value, 'Asia/Kolkata', 'yyyy-MM-dd');
   }
   const text = String(value == null ? '' : value).trim();
-  const isoMatch = text.match(/^(\\d{4}-\\d{2}-\\d{2})/);
+  const isoMatch = text.match(/^(\d{4}-\d{2}-\d{2})/);
   return isoMatch ? isoMatch[1] : text;
 }
 
