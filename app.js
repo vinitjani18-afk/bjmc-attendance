@@ -34,35 +34,70 @@ function callApi(action, data = {}) {
 
     const requestId = 'bjmc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
     const callbackName = 'bjmcCallback_' + requestId;
-    const payload = { requestId, action, ...data };
-    const requestUrl = new URL(API_URL);
-    requestUrl.searchParams.set('payload', JSON.stringify(payload));
-    requestUrl.searchParams.set('callback', callbackName);
-    requestUrl.searchParams.set('_', String(Date.now()));
-
-    if (requestUrl.toString().length > 8000) {
-      reject(new Error('The attendance request is too large.'));
-      return;
-    }
-
+    const deadline = Date.now() + 30000;
     let settled = false;
-    const script = document.createElement('script');
-    script.async = true;
+    let pollTimer = null;
+    let activeScript = null;
+    let callbackWasCalled = false;
 
     const cleanup = () => {
       settled = true;
-      clearTimeout(timeoutId);
-      script.remove();
+      if (pollTimer) clearTimeout(pollTimer);
+      clearTimeout(watchdog);
+      if (activeScript) activeScript.remove();
       delete window[callbackName];
     };
+
     const fail = (message) => {
       if (settled) return;
       cleanup();
       reject(new Error(message));
     };
 
-    window[callbackName] = (result) => {
+    const schedulePoll = (delay) => {
+      if (settled || pollTimer) return;
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        poll();
+      }, delay);
+    };
+
+    const poll = () => {
       if (settled) return;
+      if (Date.now() >= deadline) {
+        fail('Google backend did not return a result within 30 seconds. Please retry.');
+        return;
+      }
+
+      callbackWasCalled = false;
+      const script = document.createElement('script');
+      activeScript = script;
+      const pollUrl = new URL(API_URL);
+      pollUrl.searchParams.set('pollId', requestId);
+      pollUrl.searchParams.set('cb', callbackName);
+      pollUrl.searchParams.set('_', String(Date.now()));
+      script.async = true;
+      script.src = pollUrl.toString();
+
+      script.onload = () => {
+        script.remove();
+        if (activeScript === script) activeScript = null;
+        if (!callbackWasCalled) schedulePoll(500);
+      };
+      script.onerror = () => {
+        script.remove();
+        if (activeScript === script) activeScript = null;
+        schedulePoll(700);
+      };
+      document.head.appendChild(script);
+    };
+
+    window[callbackName] = (result) => {
+      callbackWasCalled = true;
+      if (result && result.pending) {
+        schedulePoll(400);
+        return;
+      }
       if (!result || typeof result.ok !== 'boolean') {
         fail('Google backend returned an invalid response. Please retry.');
         return;
@@ -72,17 +107,23 @@ function callApi(action, data = {}) {
       else reject(new Error(result.error || 'Request failed.'));
     };
 
-    script.onerror = () => {
-      fail('Google backend could not be reached. Check the Apps Script deployment access and retry.');
-    };
-    const timeoutId = setTimeout(() => {
+    const watchdog = setTimeout(() => {
       fail('Google backend did not respond within 30 seconds. Please retry.');
     }, 30000);
 
-    // A JSONP script request follows Apps Script ContentService's redirect and
-    // invokes this page's callback without CORS or a hidden iframe.
-    script.src = requestUrl.toString();
-    document.head.appendChild(script);
+    // Send personal/attendance data in a simple POST body. Only the random
+    // request ID and callback name appear in the subsequent JSONP URL.
+    fetch(API_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ requestId, action, ...data })
+    }).then(() => {
+      poll();
+    }).catch(() => {
+      fail('Could not reach the Google backend. Check your connection and retry.');
+    });
   });
 }
 function getPosition() {
