@@ -69,3 +69,7 @@ A QR + GPS attendance website for UG teaching sessions in the Department of Path
 Test with dummy records and a small group before official use. GPS is only a proximity signal: accuracy varies by phone and environment, and location can be spoofed. A campus geofence cannot prove presence in a particular classroom. Keep a faculty verification and manual correction process; obtain departmental/institutional approval and inform students about the collection and retention of location data.
 
 The first release stores attendance and offers recent-record CSV export. It does not yet implement official percentage calculations, leave/late rules, student-facing attendance history or an audit trail for faculty edits. Google Apps Script quotas and execution limits apply.
+
+
+## Deployment status
+The repository uses the GitHub Actions workflow at `.github/workflows/deploy-pages.yml`. Pushes to `main` trigger a fresh Pages deployment.
