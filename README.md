@@ -58,7 +58,7 @@ A QR + GPS attendance website for UG teaching sessions in the Department of Path
 
 ## QR and GPS behaviour
 
-- QR refreshes every 60 seconds. The immediately previous QR token is accepted for a short 30-second grace period to allow students time to scan and submit as the QR refreshes.
+- QR refreshes every 5 minutes. The immediately previous QR token is accepted for a short 60-second grace period to allow students time to scan and submit as the QR refreshes.
 - Attendance session duration can be 5, 10, 15 or 20 minutes.
 - GPS radius options are 100, 150, 200 or 250 metres.
 - Browser location accuracy must be 75 metres or better.
