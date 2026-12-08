@@ -126,6 +126,38 @@ function callApi(action, data = {}) {
     });
   });
 }
+const DEVICE_ID_STORAGE_KEY = 'bjmcAttendanceDeviceId';
+
+function getOrCreateDeviceId() {
+  let savedId = '';
+  try {
+    savedId = localStorage.getItem(DEVICE_ID_STORAGE_KEY) || '';
+  } catch (_) {
+    throw new Error('Browser storage is blocked. Enable site storage for BJMC Attendance and retry.');
+  }
+
+  if (/^[a-f0-9]{64}$/i.test(savedId)) return savedId.toLowerCase();
+
+  if (!window.crypto || typeof window.crypto.getRandomValues !== 'function') {
+    throw new Error('This browser cannot create a secure device ID. Please use an updated browser.');
+  }
+
+  const bytes = new Uint8Array(32);
+  window.crypto.getRandomValues(bytes);
+  const deviceId = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+
+  try {
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, deviceId);
+    if (localStorage.getItem(DEVICE_ID_STORAGE_KEY) !== deviceId) {
+      throw new Error('Device ID could not be saved.');
+    }
+  } catch (_) {
+    throw new Error('Browser storage is unavailable. Enable site storage for BJMC Attendance and retry.');
+  }
+
+  return deviceId;
+}
+
 function getPosition() {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
@@ -217,6 +249,7 @@ $('attendance-form').addEventListener('submit', async (event) => {
   button.textContent = 'Checking GPS…';
   notice('student-message', 'Please allow location access when your phone asks.');
   try {
+    const deviceId = getOrCreateDeviceId();
     const location = await getPosition();
     if (location.accuracy > MAX_GPS_ACCURACY_METRES) {
       throw new Error('GPS accuracy is ' + Math.round(location.accuracy) +
@@ -227,6 +260,7 @@ $('attendance-form').addEventListener('submit', async (event) => {
       sessionId: studentSessionId,
       token: studentToken,
       rollNumber,
+      deviceId,
       latitude: location.latitude,
       longitude: location.longitude,
       accuracy: location.accuracy
