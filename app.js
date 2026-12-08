@@ -108,9 +108,16 @@ function setTimer(el, expiresAt, expiredText = 'Closed') {
   const update = () => {
     const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
     el.textContent = left > 0 ? formatTime(left) : expiredText;
-    if (left <= 0 && timerInterval) {
-      clearInterval(timerInterval);
-      timerInterval = null;
+    if (left <= 0) {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      if ($('mark-button')) $('mark-button').disabled = true;
+      if ($('roll-number')) $('roll-number').disabled = true;
+      if ($('student-message') && !$('student-message').textContent.includes('recorded')) {
+        notice('student-message', 'The five-minute attendance window has closed.', 'error');
+      }
     }
   };
   if (timerInterval) clearInterval(timerInterval);
