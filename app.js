@@ -1,6 +1,6 @@
 /* BJMC Attendance frontend. Configure API_URL after deploying apps-script/Code.gs. */
 const API_URL = 'PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE';
-const QR_REFRESH_SECONDS = 25;
+const QR_REFRESH_SECONDS = 60;
 const MAX_LOCATION_ACCURACY_METRES = 75;
 
 const $ = (id) => document.getElementById(id);
@@ -54,7 +54,7 @@ function showStudentView() {
     $('student-session-info').textContent = 'This attendance QR is incomplete. Scan the latest QR displayed by faculty.';
     $('attendance-form').classList.add('hidden'); return;
   }
-  $('student-session-info').textContent = 'Lecture session loaded. Submit only while physically present at the college.';
+  $('student-session-info').textContent = 'Enter your registered roll number below. Your location is checked before attendance is recorded.';
 }
 function showFacultyView() {
   $('faculty-view').classList.remove('hidden'); $('student-view').classList.add('hidden');
