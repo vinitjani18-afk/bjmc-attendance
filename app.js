@@ -1,6 +1,6 @@
 /* BJMC Attendance frontend. Configure API_URL after deploying apps-script/Code.gs. */
 const API_URL = 'PASTE_YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE';
-const QR_REFRESH_SECONDS = 60;
+const QR_REFRESH_SECONDS = 300;
 const MAX_LOCATION_ACCURACY_METRES = 75;
 
 const $ = (id) => document.getElementById(id);
