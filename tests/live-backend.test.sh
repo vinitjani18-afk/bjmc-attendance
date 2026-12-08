@@ -14,8 +14,10 @@ if [[ "$health" != *"BJMC Attendance backend is running."* ]]; then
 fi
 echo "PASS: live Apps Script deployment is reachable"
 
-request_id="bjmc_smoke_\${GITHUB_RUN_ID:-local}_$(date +%s)"
-callback="bjmcCallback_smoke_\${GITHUB_RUN_ID:-local}_$(date +%s)"
+run_tag="$GITHUB_RUN_ID"
+if [[ -z "$run_tag" ]]; then run_tag="local"; fi
+request_id="bjmc_smoke_"$run_tag"_$(date +%s)"
+callback="bjmcCallback_smoke_"$run_tag"_$(date +%s)"
 payload="{\"requestId\":\"$request_id\",\"action\":\"studentOpenSession\",\"sessionId\":\"no-such-session-$request_id\",\"token\":\"invalid\"}"
 
 # This intentionally addresses a nonexistent session. It must not change Sheets.
