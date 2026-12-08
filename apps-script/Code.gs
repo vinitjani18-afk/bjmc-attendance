@@ -158,7 +158,7 @@ function safeText_(value, maxLength, label) {
   const text = String(value == null ? '' : value).trim();
   if (!text || text.length > maxLength || text.indexOf('<') !== -1 ||
       text.indexOf('>') !== -1 || text.indexOf(String.fromCharCode(10)) !== -1 ||
-      text.indexOf(String.fromCharCode(13)) !== -1 || /^[=+@]/.test(text)) {
+      text.indexOf(String.fromCharCode(13)) !== -1 || /^[=+@\\-]/.test(text)) {
     throw new Error('Enter a valid ' + label + '.');
   }
   return text;
