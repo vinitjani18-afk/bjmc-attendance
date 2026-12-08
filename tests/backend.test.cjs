@@ -104,6 +104,13 @@ const context = {
     }
   },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+  CacheService: {
+    getScriptCache: () => ({
+      put: (key, value) => scriptCache.set(key, value),
+      get: key => scriptCache.has(key) ? scriptCache.get(key) : null,
+      remove: key => scriptCache.delete(key)
+    })
+  },
   Logger: { log() {} },
   ContentService: {
     MimeType: { TEXT: 'text/plain', JAVASCRIPT: 'application/javascript', JSON: 'application/json' },
@@ -229,13 +236,27 @@ function run() {
     sessionId: 'definitely-not-a-real-session',
     token: 'invalid'
   });
-  const response = context.doGet({ parameter: { payload, callback } });
+  const accepted = context.doPost({ postData: { contents: payload } });
+  assert.equal(accepted.content, 'accepted');
+  const response = context.doGet({ parameter: { pollId: 'bjmc_test_request_123', cb: callback } });
   assert.equal(response.mimeType, 'application/javascript');
-  assert.match(response.content, /^bjmcCallback_testCallback123\(/);
+  assert.match(response.content, /^bjmcCallback_testCallback123\\(/);
   assert.match(response.content, /not recognised/);
+  const consumed = context.doGet({ parameter: { pollId: 'bjmc_test_request_123', cb: callback } });
+  assert.match(consumed.content, /"pending":true/);
+
+  const verifyPayload = JSON.stringify({
+    requestId: 'bjmc_test_verify_123',
+    action: 'adminVerify',
+    facultyKey: key
+  });
+  context.doPost({ postData: { contents: verifyPayload } });
+  const verifyResponse = context.doGet({ parameter: { pollId: 'bjmc_test_verify_123', cb: callback } });
+  assert.match(verifyResponse.content, /"verified":true/);
+
   const root = context.doGet({});
   assert.match(root.content, /backend is running/);
-  console.log('PASS Apps Script JSONP handler and public health response');
+  console.log('PASS POST handler, private-body processing, one-time JSONP result polling, and health response');
 
   expectThrows(() => context.route_({ action: 'unknownAction' }), /Unknown request/);
   console.log('PASS unknown-action rejection');
