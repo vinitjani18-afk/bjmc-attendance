@@ -60,69 +60,80 @@ function ensureSheet_(ss, name, headers) {
 
 function doGet(e) {
   const params = e && e.parameter ? e.parameter : {};
-  if (!params.payload) {
-    return ContentService.createTextOutput('BJMC Attendance backend is running.')
-      .setMimeType(ContentService.MimeType.TEXT);
-  }
-
-  const callback = String(params.callback || '');
-  if (!/^bjmcCallback_[A-Za-z0-9_]{10,110}$/.test(callback)) {
-    return ContentService.createTextOutput('/* Invalid callback */')
-      .setMimeType(ContentService.MimeType.JAVASCRIPT);
-  }
-
-  let response;
-  try {
-    const request = JSON.parse(String(params.payload));
-    response = {
-      requestId: String(request.requestId || ''),
-      ok: true,
-      data: route_(request),
-      error: ''
-    };
-  } catch (error) {
-    response = {
-      requestId: '',
-      ok: false,
-      data: null,
-      error: error && error.message ? error.message : 'Unexpected backend error.'
-    };
-  }
-
-  const json = JSON.stringify(response)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026');
-  return ContentService.createTextOutput(callback + '(' + json + ');')
-    .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  if (params.pollId) return pollResult_(params.pollId, params.cb);
+  return ContentService.createTextOutput('BJMC Attendance backend is running.')
+    .setMimeType(ContentService.MimeType.TEXT);
 }
 
 /**
- * Retained for direct POST callers. The website uses the JSONP GET handler above,
- * which avoids cross-origin iframe and opaque-fetch response issues.
+ * Receives attendance payloads in the POST body. The result is cached briefly
+ * and retrieved separately via JSONP, keeping faculty codes, roll numbers and
+ * GPS coordinates out of query strings and browser history.
  */
 function doPost(e) {
   let request = {};
+  let result;
   try {
     const raw = e && e.postData && e.postData.contents
       ? e.postData.contents
       : (e && e.parameter && e.parameter.payload) || '{}';
     request = JSON.parse(raw);
-    const result = route_(request);
-    return ContentService.createTextOutput(JSON.stringify({
-      requestId: request.requestId || '',
+    const requestId = String(request.requestId || '');
+    if (!/^[A-Za-z0-9_]{10,100}$/.test(requestId)) {
+      throw new Error('Invalid request identifier.');
+    }
+    result = {
+      requestId: requestId,
       ok: true,
-      data: result,
+      data: route_(request),
       error: ''
-    })).setMimeType(ContentService.MimeType.JSON);
+    };
   } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({
-      requestId: request.requestId || '',
+    result = {
+      requestId: String(request && request.requestId || ''),
       ok: false,
       data: null,
       error: error && error.message ? error.message : 'Unexpected backend error.'
-    })).setMimeType(ContentService.MimeType.JSON);
+    };
   }
+
+  const requestId = String(result.requestId || '');
+  if (/^[A-Za-z0-9_]{10,100}$/.test(requestId)) {
+    CacheService.getScriptCache().put(
+      'BJMC_RESULT_' + requestId,
+      JSON.stringify(result)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026'),
+      300
+    );
+  }
+
+  return ContentService.createTextOutput('accepted')
+    .setMimeType(ContentService.MimeType.TEXT);
+}
+
+function pollResult_(requestId, callback) {
+  const id = String(requestId || '');
+  const cb = String(callback || '');
+  if (!/^[A-Za-z0-9_]{10,100}$/.test(id) ||
+      !/^bjmcCallback_[A-Za-z0-9_]{10,110}$/.test(cb)) {
+    return ContentService.createTextOutput('/* Invalid poll request */')
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'BJMC_RESULT_' + id;
+  const raw = cache.get(cacheKey);
+  const payload = raw ? JSON.parse(raw) : { pending: true };
+  if (raw) cache.remove(cacheKey);
+
+  const json = JSON.stringify(payload)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+  return ContentService.createTextOutput(cb + '(' + json + ');')
+    .setMimeType(ContentService.MimeType.JAVASCRIPT);
 }
 
 function route_(r) {
