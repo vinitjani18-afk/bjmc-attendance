@@ -41,7 +41,7 @@ assert.match(js, /DEVICE_ID_STORAGE_KEY = 'bjmcAttendanceDeviceId'/, 'Student br
 assert.match(js, /function getOrCreateDeviceId\(\)/, 'Student flow must create or reuse a Device ID');
 assert.match(js, /crypto\.getRandomValues/, 'Device ID must use cryptographically secure randomness');
 assert.match(js, /localStorage\.setItem\(DEVICE_ID_STORAGE_KEY, deviceId\)/, 'Device ID must persist in browser storage');
-assert.match(js, /deviceId,\\s*latitude: location\\.latitude/, 'Student attendance request must include Device ID');
+assert.match(js, /deviceId,\s*latitude: location\.latitude/, 'Student attendance request must include Device ID');
 assert.match(backend, /String\(item\.DeviceId \|\| ''\).*deviceId/, 'Backend must reject repeated Device ID in the same session');
 assert.match(backend, /'DeviceId'/, 'Attendance sheet must contain a DeviceId column');
 assert.match(html, /Clearing browser data or switching browsers can reset this ID/, 'Student page must disclose Device ID limitation');
