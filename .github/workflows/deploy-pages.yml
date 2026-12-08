@@ -24,6 +24,7 @@ jobs:
           node --check app.js
           cp apps-script/Code.gs /tmp/bjmc-backend.js
           node --check /tmp/bjmc-backend.js
+          node tests/backend.test.cjs
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
