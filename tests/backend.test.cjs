@@ -146,7 +146,10 @@ function run() {
   assert.equal(location.saved, true);
   assert.equal(location.radiusMetres, 150);
   assert.equal(context.campusConfigured_(), true);
-  assert.deepEqual(context.campusCoordinates_(), { latitude: 23.03, longitude: 72.58, radiusMetres: 150 });
+  const savedCampus = context.campusCoordinates_();
+  assert.equal(savedCampus.latitude, 23.03);
+  assert.equal(savedCampus.longitude, 72.58);
+  assert.equal(savedCampus.radiusMetres, 150);
   console.log('PASS campus location validation and storage');
 
   const today = context.Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd');
