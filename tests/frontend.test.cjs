@@ -37,6 +37,15 @@ assert.match(js, /mode: 'no-cors'/, 'Cross-origin POST must use simple no-CORS m
 assert.match(js, /body: JSON\.stringify\(\{ requestId, action, \.\.\.data \}\)/, 'Private attendance data must stay in the POST body');
 assert.match(js, /searchParams\.set\('pollId', requestId\)/, 'JSONP polling must use only a random request ID');
 assert.doesNotMatch(js, /searchParams\.set\('payload'/, 'Private attendance payload must not be placed in the URL');
+assert.match(js, /DEVICE_ID_STORAGE_KEY = 'bjmcAttendanceDeviceId'/, 'Student browser must have a stable Device ID storage key');
+assert.match(js, /function getOrCreateDeviceId\\(\\)/, 'Student flow must create or reuse a Device ID');
+assert.match(js, /crypto\\.getRandomValues/, 'Device ID must use cryptographically secure randomness');
+assert.match(js, /localStorage\\.setItem\\(DEVICE_ID_STORAGE_KEY, deviceId\\)/, 'Device ID must persist in browser storage');
+assert.match(js, /deviceId,\\s*latitude: location\\.latitude/, 'Student attendance request must include Device ID');
+assert.match(backend, /String\\(item\\.DeviceId \\|\\| ''\\).*deviceId/, 'Backend must reject repeated Device ID in the same session');
+assert.match(backend, /'DeviceId'/, 'Attendance sheet must contain a DeviceId column');
+assert.match(html, /Clearing browser data or switching browsers can reset this ID/, 'Student page must disclose Device ID limitation');
+
 
 console.log('PASS HTML IDs are unique');
 console.log('PASS all JavaScript DOM references exist in HTML');
