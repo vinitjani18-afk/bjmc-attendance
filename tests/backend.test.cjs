@@ -6,6 +6,14 @@ class FakeRange {
   constructor(sheet, row, col, rows = 1, cols = 1) {
     this.sheet = sheet; this.row = row; this.col = col; this.rows = rows; this.cols = cols;
   }
+  getValues() {
+    return Array.from({ length: this.rows }, (_, ri) =>
+      Array.from({ length: this.cols }, (_, ci) => {
+        const row = this.sheet.rows[this.row + ri - 1] || [];
+        return row[this.col + ci - 1] === undefined ? '' : row[this.col + ci - 1];
+      })
+    );
+  }
   setValue(value) {
     this.sheet.ensureCell(this.row, this.col);
     this.sheet.rows[this.row - 1][this.col - 1] = value;
@@ -26,6 +34,7 @@ class FakeRange {
 class FakeSheet {
   constructor(name) { this.name = name; this.rows = []; }
   getLastRow() { return this.rows.length; }
+  getLastColumn() { return this.rows.reduce((max, row) => Math.max(max, row.length), 0); }
   appendRow(values) {
     const row = values.slice();
     // Simulate Sheets coercing the session date into a Date object.
@@ -147,7 +156,12 @@ function run() {
   assert.ok(context.sheet_('Attendance'));
   assert.equal(context.spreadsheet_().timeZone, 'Asia/Kolkata');
   assert.equal(context.spreadsheet_().getSheetByName('Sheet1'), null);
-  console.log('PASS setup creates the two registers and applies India timezone');
+  const attendanceSheet = context.sheet_('Attendance');
+  attendanceSheet.rows[0].pop(); // Simulate a sheet created before DeviceId was introduced.
+  assert.equal(attendanceSheet.rows[0].includes('DeviceId'), false);
+  context.ensureAttendanceDeviceColumn_();
+  assert.equal(attendanceSheet.rows[0].includes('DeviceId'), true);
+  console.log('PASS setup creates registers and migrates an existing Attendance sheet with DeviceId');
 
   const key = propertyMap.get('FACULTY_KEY');
   assert.ok(key && key.length >= 64);
@@ -212,37 +226,69 @@ function run() {
 
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
-    rollNumber: 'BAD ROLL', latitude: 23.03, longitude: 72.58, accuracy: 10
+    rollNumber: 'BAD ROLL', deviceId: 'a'.repeat(64),
+    latitude: 23.03, longitude: 72.58, accuracy: 10
   }), /valid roll number/);
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
-    rollNumber: '101', latitude: 23.03, longitude: 72.58, accuracy: 76
+    rollNumber: '100', deviceId: 'short-id',
+    latitude: 23.03, longitude: 72.58, accuracy: 10
+  }), /valid saved device ID/);
+  const deviceA = 'a'.repeat(64);
+  const deviceB = 'b'.repeat(64);
+  const deviceC = 'c'.repeat(64);
+  expectThrows(() => context.markAttendance_({
+    sessionId: session.sessionId, token: session.token,
+    rollNumber: '101', deviceId: deviceA,
+    latitude: 23.03, longitude: 72.58, accuracy: 76
   }), /accuracy is too low/);
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
-    rollNumber: '102', latitude: 24.03, longitude: 72.58, accuracy: 10
+    rollNumber: '102', deviceId: deviceA,
+    latitude: 24.03, longitude: 72.58, accuracy: 10
   }), /outside the college attendance area/);
   const marked = context.route_({
     action: 'studentMarkAttendance', sessionId: session.sessionId, token: session.token,
-    rollNumber: ' 101 ', latitude: 23.03, longitude: 72.58, accuracy: 10
+    rollNumber: ' 101 ', deviceId: deviceA,
+    latitude: 23.03, longitude: 72.58, accuracy: 10
   });
   assert.equal(marked.rollNumber, '101');
   assert.equal(lockStats.waits.at(-1), 30000);
+
+  expectThrows(() => context.markAttendance_({
+    sessionId: session.sessionId, token: session.token,
+    rollNumber: '102', deviceId: deviceA,
+    latitude: 23.03, longitude: 72.58, accuracy: 10
+  }), /only one roll number can be submitted per device/i);
+
+  expectThrows(() => context.markAttendance_({
+    sessionId: session.sessionId, token: session.token,
+    rollNumber: '101', deviceId: deviceB,
+    latitude: 23.03, longitude: 72.58, accuracy: 10
+  }), /already recorded/);
+
+  const secondDevice = context.route_({
+    action: 'studentMarkAttendance', sessionId: session.sessionId, token: session.token,
+    rollNumber: '102', deviceId: deviceB,
+    latitude: 23.03, longitude: 72.58, accuracy: 10
+  });
+  assert.equal(secondDevice.rollNumber, '102');
+
   lockStats.forceTimeout = true;
   expectThrows(() => context.markAttendance_({
     sessionId: session.sessionId, token: session.token,
-    rollNumber: '103', latitude: 23.03, longitude: 72.58, accuracy: 10
+    rollNumber: '103', deviceId: deviceC,
+    latitude: 23.03, longitude: 72.58, accuracy: 10
   }), /attendance server is busy/i);
   lockStats.forceTimeout = false;
-  expectThrows(() => context.markAttendance_({
-    sessionId: session.sessionId, token: session.token,
-    rollNumber: '101', latitude: 23.03, longitude: 72.58, accuracy: 10
-  }), /already recorded/);
-  console.log('PASS GPS accuracy, geofence, attendance write, and duplicate protection');
+  assert.equal(attendanceSheet.rows[0].includes('DeviceId'), true);
+  assert.equal(attendanceSheet.rows[1][10], deviceA);
+  assert.equal(attendanceSheet.rows[2][10], deviceB);
+  console.log('PASS GPS, device validation, one device per lecture, duplicate roll protection, and DeviceId storage');
 
   const register = context.route_({ action: 'adminGetSession', facultyKey: key, sessionId: session.sessionId });
   assert.equal(register.status, 'ACTIVE');
-  assert.deepEqual(Array.from(register.attendance, item => item.rollNumber), ['101']);
+  assert.deepEqual(Array.from(register.attendance, item => item.rollNumber), ['101', '102']);
   assert.equal(register.remainingSeconds > 0, true);
   console.log('PASS faculty live-register read');
 
