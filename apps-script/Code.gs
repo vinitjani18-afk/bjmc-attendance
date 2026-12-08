@@ -84,7 +84,7 @@ function objects_(s) {
 function randomToken_(){return Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');}
 function clean_(v,max,label){
   const s=String(v==null?'':v).trim();
-  if(!s||s.length>max||/[<>\\u0000-\\u001f]/.test(s)) throw new Error('Enter a valid '+label+'.');
+  if(!s||s.length>max||s.indexOf('<')>=0||s.indexOf('>')>=0) throw new Error('Enter a valid '+label+'.');
   return s;
 }
 function startSession_(r) {
