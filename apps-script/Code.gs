@@ -1,170 +1,396 @@
-/** BJMC Attendance backend. Deploy as Web App: Execute as Me; access Anyone. */
-const TAB = { STUDENTS: 'Students', SESSIONS: 'Sessions', ATTENDANCE: 'Attendance' };
-const HEADERS = {
-  Students: ['RollNumber','StudentName','Batch','Active'],
-  Sessions: ['SessionId','Subject','Batch','StartedAt','ExpiresAt','RadiusMetres','CurrentNonce','NonceUpdatedAt','PreviousNonce','PreviousNonceUpdatedAt','Status'],
-  Attendance: ['Timestamp','SessionId','RollNumber','StudentName','Batch','Subject','Latitude','Longitude','AccuracyMetres','DistanceMetres','Status']
+/** BJMC Attendance — minimal QR + GPS backend.
+ *  One-time setup: run setup(), then deploy as a Web App (execute as you; access anyone).
+ */
+const BJMC = {
+  SPREADSHEET_ID: 'SPREADSHEET_ID',
+  FACULTY_KEY: 'FACULTY_KEY',
+  CAMPUS_LATITUDE: 'CAMPUS_LATITUDE',
+  CAMPUS_LONGITUDE: 'CAMPUS_LONGITUDE',
+  CAMPUS_RADIUS_METRES: 'CAMPUS_RADIUS_METRES',
+  WINDOW_SECONDS: 300,
+  MAX_GPS_ACCURACY_METRES: 75,
+  DEFAULT_RADIUS_METRES: 150,
+  SESSIONS: 'Sessions',
+  ATTENDANCE: 'Attendance'
 };
-const MAX_ACCURACY_METRES = 75;
-const CURRENT_NONCE_SECONDS = 330;
-const PREVIOUS_NONCE_GRACE_SECONDS = 60;
+const SESSION_HEADERS = [
+  'SessionId', 'Token', 'LectureName', 'LectureDate',
+  'CreatedAt', 'Status', 'StartedAt', 'ExpiresAt'
+];
+const ATTENDANCE_HEADERS = [
+  'Timestamp', 'SessionId', 'LectureName', 'LectureDate',
+  'RollNumber', 'Latitude', 'Longitude', 'AccuracyMetres',
+  'DistanceMetres', 'Status'
+];
 
 function setup() {
   const props = PropertiesService.getScriptProperties();
-  let id = props.getProperty('SPREADSHEET_ID');
-  const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.create('BJMC Attendance Database');
-  if (!id) props.setProperty('SPREADSHEET_ID', ss.getId());
-  Object.keys(HEADERS).forEach(name => {
-    let sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
-    if (sh.getLastRow() === 0) sh.appendRow(HEADERS[name]);
-    sh.setFrozenRows(1);
-    sh.getRange(1,1,1,HEADERS[name].length).setFontWeight('bold').setBackground('#12345a').setFontColor('#ffffff');
-  });
-  const defaultSheet = ss.getSheetByName('Sheet1');
-  if (defaultSheet && ss.getSheets().length > 1) ss.deleteSheet(defaultSheet);
-  let key = props.getProperty('ADMIN_KEY');
-  if (!key) { key = randomToken_() + randomToken_(); props.setProperty('ADMIN_KEY', key); }
-  Logger.log('Database: ' + ss.getUrl());
-  Logger.log('FACULTY KEY (keep private): ' + key);
-  Logger.log('Add COLLEGE_LATITUDE and COLLEGE_LONGITUDE in Script Properties before testing.');
+  let spreadsheetId = props.getProperty(BJMC.SPREADSHEET_ID);
+  let ss = spreadsheetId ? SpreadsheetApp.openById(spreadsheetId) : SpreadsheetApp.create('BJMC Attendance');
+  if (!spreadsheetId) {
+    spreadsheetId = ss.getId();
+    props.setProperty(BJMC.SPREADSHEET_ID, spreadsheetId);
+  }
+
+  ensureSheet_(ss, BJMC.SESSIONS, SESSION_HEADERS);
+  ensureSheet_(ss, BJMC.ATTENDANCE, ATTENDANCE_HEADERS);
+
+  const key = props.getProperty(BJMC.FACULTY_KEY) || (newToken_() + newToken_());
+  props.setProperty(BJMC.FACULTY_KEY, key);
+  props.setProperty(BJMC.CAMPUS_RADIUS_METRES, String(BJMC.DEFAULT_RADIUS_METRES));
+
+  Logger.log('BJMC Attendance spreadsheet: ' + ss.getUrl());
+  Logger.log('FACULTY ACCESS CODE (keep private): ' + key);
+  Logger.log('Next: deploy this project as a Web App. The campus GPS point is set once from the website.');
+  return ss.getUrl();
 }
+
+function ensureSheet_(ss, name, headers) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
+  sheet.setFrozenRows(1);
+  sheet.getRange(1, 1, 1, headers.length)
+    .setFontWeight('bold').setBackground('#12345a').setFontColor('#ffffff');
+  sheet.autoResizeColumns(1, headers.length);
+}
+
 function doGet() {
   return HtmlService.createHtmlOutput('BJMC Attendance backend is running.');
 }
+
 function doPost(e) {
-  let req = {};
+  let request = {};
   try {
-    req = JSON.parse((e && e.parameter && e.parameter.payload) || '{}');
-    return response_(req.requestId, true, route_(req));
-  } catch (err) {
-    return response_(req.requestId || '', false, null, err && err.message ? err.message : 'Unexpected backend error.');
+    request = JSON.parse((e && e.parameter && e.parameter.payload) || '{}');
+    const result = route_(request);
+    return response_(request.requestId, true, result, '');
+  } catch (error) {
+    return response_(request.requestId || '', false, null,
+      error && error.message ? error.message : 'Unexpected backend error.');
   }
 }
+
 function response_(requestId, ok, data, error) {
-  const payload = JSON.stringify({requestId:requestId,ok:ok,data:data,error:error || ''})
-    .replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
-  return HtmlService.createHtmlOutput('<!doctype html><html><body><script>window.parent.postMessage('+payload+', "*");</script></body></html>')
-    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  const response = JSON.stringify({
+    requestId: requestId || '',
+    ok: ok,
+    data: data,
+    error: error || ''
+  }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+
+  return HtmlService.createHtmlOutput(
+    '<!doctype html><html><body><script>' +
+    'window.parent.postMessage(' + response + ', "*");' +
+    '</script></body></html>'
+  ).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
+
 function route_(r) {
-  switch (r.action) {
-    case 'markAttendance': return markAttendance_(r);
-    case 'adminStartSession': requireAdmin_(r.adminKey); return startSession_(r);
-    case 'adminRotateQr': requireAdmin_(r.adminKey); return rotateQr_(r.sessionId);
-    case 'adminEndSession': requireAdmin_(r.adminKey); return endSession_(r.sessionId);
-    case 'adminGetReport': requireAdmin_(r.adminKey); return getReport_();
-    default: throw new Error('Unknown request.');
+  switch (String(r.action || '')) {
+    case 'adminVerify':
+      requireFaculty_(r.facultyKey);
+      return { verified: true };
+    case 'adminStatus':
+      requireFaculty_(r.facultyKey);
+      return { campusConfigured: campusConfigured_() };
+    case 'adminSetCampusLocation':
+      requireFaculty_(r.facultyKey);
+      return setCampusLocation_(r);
+    case 'adminCreateSession':
+      requireFaculty_(r.facultyKey);
+      return createSession_(r);
+    case 'studentOpenSession':
+      return openSession_(r);
+    case 'studentMarkAttendance':
+      return markAttendance_(r);
+    case 'adminGetSession':
+      requireFaculty_(r.facultyKey);
+      return getSessionForFaculty_(r.sessionId);
+    default:
+      throw new Error('Unknown request.');
   }
 }
-function requireAdmin_(key) {
-  const expected = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
-  if (!expected || !key || !constantTimeEquals_(String(key),expected)) throw new Error('Faculty access denied. Check your faculty key.');
+
+function requireFaculty_(provided) {
+  const expected = PropertiesService.getScriptProperties().getProperty(BJMC.FACULTY_KEY);
+  if (!expected || !provided || !constantTimeEquals_(String(provided), expected)) {
+    throw new Error('Faculty access code is incorrect.');
+  }
 }
-function constantTimeEquals_(a,b) {
+
+function constantTimeEquals_(a, b) {
   if (a.length !== b.length) return false;
-  let diff=0; for(let i=0;i<a.length;i++) diff |= a.charCodeAt(i)^b.charCodeAt(i);
-  return diff===0;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
 }
-function db_() {
-  const id=PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
-  if(!id) throw new Error('Backend is not initialized. Run setup() first.');
+
+function spreadsheet_() {
+  const id = PropertiesService.getScriptProperties().getProperty(BJMC.SPREADSHEET_ID);
+  if (!id) throw new Error('Backend is not initialized. Run setup() once in Apps Script.');
   return SpreadsheetApp.openById(id);
 }
-function sh_(name) {
-  const s=db_().getSheetByName(name); if(!s) throw new Error('Missing '+name+' sheet. Run setup() first.'); return s;
+
+function sheet_(name) {
+  const sheet = spreadsheet_().getSheetByName(name);
+  if (!sheet) throw new Error('Missing "' + name + '" sheet. Run setup() again.');
+  return sheet;
 }
-function objects_(s) {
-  const values=s.getDataRange().getValues(); if(values.length<2) return [];
-  const heads=values[0].map(String);
-  return values.slice(1).filter(row=>row.some(v=>v!=='')).map(row=>{
-    const o={}; heads.forEach((h,i)=>o[h]=row[i]); return o;
-  });
+
+function rowsAsObjects_(sheet) {
+  const values = sheet.getDataRange().getValues();
+  if (values.length < 2) return [];
+  const headers = values[0].map(String);
+  return values.slice(1).filter(row => row.some(value => value !== ''))
+    .map(row => {
+      const object = {};
+      headers.forEach((header, index) => object[header] = row[index]);
+      return object;
+    });
 }
-function randomToken_(){return Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');}
-function clean_(v,max,label){
-  const s=String(v==null?'':v).trim();
-  if(!s||s.length>max||s.indexOf('<')>=0||s.indexOf('>')>=0) throw new Error('Enter a valid '+label+'.');
-  return s;
+
+function newToken_() {
+  return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
 }
-function startSession_(r) {
-  const subject=clean_(r.subject,100,'subject');
-  const batch=clean_(r.batch||'All',40,'batch');
-  const duration=Number(r.durationMinutes), radius=Number(r.radiusMetres);
-  if([5,10,15,20].indexOf(duration)<0) throw new Error('Choose a valid attendance window.');
-  if([100,150,200,250].indexOf(radius)<0) throw new Error('Choose a valid GPS radius.');
-  const now=new Date(), expires=new Date(now.getTime()+duration*60000), id=randomToken_(), nonce=randomToken_();
-  sh_(TAB.SESSIONS).appendRow([id,subject,batch,now,expires,radius,nonce,now,'','', 'ACTIVE']);
-  return {sessionId:id,subject:subject,batch:batch,expiresAt:expires.getTime(),radiusMetres:radius,nonce:nonce};
+
+function safeText_(value, maxLength, label) {
+  const text = String(value == null ? '' : value).trim();
+  if (!text || text.length > maxLength || /[<>\\u0000-\\u001f]/.test(text) ||
+      /^[=+@]/.test(text)) {
+    throw new Error('Enter a valid ' + label + '.');
+  }
+  return text;
 }
-function rotateQr_(id) {
-  const s=sh_(TAB.SESSIONS), rows=objects_(s), i=rows.findIndex(x=>String(x.SessionId)===String(id));
-  if(i<0) throw new Error('Session not found.');
-  const row=rows[i], n=i+2, now=new Date();
-  if(String(row.Status)!=='ACTIVE'||new Date(row.ExpiresAt).getTime()<=now.getTime()) throw new Error('This attendance session has expired or ended.');
-  s.getRange(n,9).setValue(row.CurrentNonce);
-  s.getRange(n,10).setValue(now);
-  const nonce=randomToken_();
-  s.getRange(n,7).setValue(nonce);
-  s.getRange(n,8).setValue(now);
-  return {nonce:nonce};
+
+function normaliseRoll_(value) {
+  const roll = String(value == null ? '' : value).trim().toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9./_-]{0,29}$/.test(roll)) {
+    throw new Error('Enter a valid roll number (letters, numbers, hyphen, slash or underscore only).');
+  }
+  return roll;
 }
-function endSession_(id) {
-  const s=sh_(TAB.SESSIONS), rows=objects_(s), i=rows.findIndex(x=>String(x.SessionId)===String(id));
-  if(i<0) throw new Error('Session not found.');
-  s.getRange(i+2,11).setValue('ENDED'); return {ended:true};
+
+function validDate_(value) {
+  const date = String(value || '').trim();
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) throw new Error('Choose a valid lecture date.');
+  const parsed = new Date(date + 'T00:00:00Z');
+  if (isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw new Error('Choose a valid lecture date.');
+  }
+  return date;
 }
-function getCollegeLocation_() {
-  const p=PropertiesService.getScriptProperties(), lat=Number(p.getProperty('COLLEGE_LATITUDE')), lng=Number(p.getProperty('COLLEGE_LONGITUDE'));
-  if(!p.getProperty('COLLEGE_LATITUDE')||!p.getProperty('COLLEGE_LONGITUDE')||!Number.isFinite(lat)||!Number.isFinite(lng)||lat < -90||lat > 90||lng < -180||lng > 180)
-    throw new Error('College coordinates are not configured or invalid. Add COLLEGE_LATITUDE and COLLEGE_LONGITUDE in Script Properties.');
-  return {latitude:lat,longitude:lng};
+
+function createSession_(r) {
+  const lectureName = safeText_(r.lectureName, 100, 'lecture name');
+  const lectureDate = validDate_(r.lectureDate);
+  const id = newToken_();
+  const token = newToken_();
+  const now = new Date();
+  sheet_(BJMC.SESSIONS).appendRow([
+    id, token, lectureName, lectureDate, now, 'WAITING', '', ''
+  ]);
+  return {
+    sessionId: id,
+    token: token,
+    lectureName: lectureName,
+    lectureDate: lectureDate
+  };
 }
-function haversine_(a,b,c,d) {
-  const rad=x=>x*Math.PI/180, x=rad(c-a), y=rad(d-b);
-  const h=Math.sin(x/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(y/2)**2;
-  return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(1-h));
+
+function findSession_(sessionId) {
+  const sheet = sheet_(BJMC.SESSIONS);
+  const sessions = rowsAsObjects_(sheet);
+  const index = sessions.findIndex(item => String(item.SessionId) === String(sessionId));
+  if (index < 0) throw new Error('This lecture QR is not recognised.');
+  return { sheet: sheet, rowNumber: index + 2, data: sessions[index] };
 }
-function active_(v){return v===true||['true','1','yes'].indexOf(String(v).trim().toLowerCase())>=0;}
-function markAttendance_(r) {
-  const lock=LockService.getScriptLock(); lock.waitLock(15000);
+
+function verifySessionToken_(session, token) {
+  if (!token || !constantTimeEquals_(String(token), String(session.Token))) {
+    throw new Error('This QR code is invalid. Please scan the QR from the lecture slide.');
+  }
+}
+
+function closeIfExpired_(found, now) {
+  const session = found.data;
+  if (String(session.Status) === 'ACTIVE' &&
+      session.ExpiresAt && new Date(session.ExpiresAt).getTime() <= now.getTime()) {
+    found.sheet.getRange(found.rowNumber, 6).setValue('CLOSED');
+    session.Status = 'CLOSED';
+  }
+}
+
+function openSession_(r) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
   try {
-    const id=String(r.sessionId||''), nonce=String(r.nonce||''), roll=clean_(r.rollNumber,40,'roll number').toUpperCase();
-    const lat=Number(r.latitude), lng=Number(r.longitude), acc=Number(r.accuracy);
-    if(!id||!nonce) throw new Error('Invalid QR. Scan the latest code on the projector.');
-    if(![lat,lng,acc].every(Number.isFinite)||lat < -90||lat > 90||lng < -180||lng > 180) throw new Error('Location data is invalid. Retry.');
-    if(acc<=0||acc>MAX_ACCURACY_METRES) throw new Error('GPS accuracy is too low. Move to an open area and retry.');
-    const sessions=objects_(sh_(TAB.SESSIONS)), session=sessions.find(x=>String(x.SessionId)===id), now=new Date();
-    if(!session) throw new Error('Lecture session not found. Scan the current QR.');
-    if(String(session.Status)!=='ACTIVE'||new Date(session.ExpiresAt).getTime()<now.getTime()) throw new Error('Attendance window is closed.');
-    const currentAge=(now.getTime()-new Date(session.NonceUpdatedAt).getTime())/1000;
-    const previousAge=session.PreviousNonceUpdatedAt ? (now.getTime()-new Date(session.PreviousNonceUpdatedAt).getTime())/1000 : Infinity;
-    const validCurrent=nonce===String(session.CurrentNonce)&&currentAge<=CURRENT_NONCE_SECONDS;
-    const validPrevious=nonce===String(session.PreviousNonce)&&previousAge<=PREVIOUS_NONCE_GRACE_SECONDS;
-    if(!validCurrent&&!validPrevious) throw new Error('This QR has expired. Scan the latest code displayed by faculty.');
-    const students=objects_(sh_(TAB.STUDENTS));
-    const student=students.find(x=>String(x.RollNumber).trim().toUpperCase()===roll&&active_(x.Active));
-    if(!student) throw new Error('Roll number not found or student inactive. Contact the department.');
-    if(String(session.Batch).trim().toLowerCase()!=='all'&&String(student.Batch).trim().toLowerCase()!==String(session.Batch).trim().toLowerCase())
-      throw new Error('This lecture QR is not assigned to your batch.');
-    const attendance=sh_(TAB.ATTENDANCE), existing=objects_(attendance);
-    if(existing.some(x=>String(x.SessionId)===id&&String(x.RollNumber).trim().toUpperCase()===roll))
-      throw new Error('Attendance is already recorded for this lecture.');
-    const college=getCollegeLocation_(), distance=haversine_(lat,lng,college.latitude,college.longitude), radius=Number(session.RadiusMetres);
-    if(distance>radius) throw new Error('Outside the allowed '+radius+' m attendance area (reported distance: '+Math.round(distance)+' m).');
-    attendance.appendRow([now,id,roll,String(student.StudentName),String(student.Batch),String(session.Subject),lat,lng,acc,distance,'GPS_ACCEPTED']);
-    return {rollNumber:roll,studentName:String(student.StudentName),subject:String(session.Subject),time:Utilities.formatDate(now,Session.getScriptTimeZone(),'dd MMM yyyy, hh:mm:ss a')};
-  } finally {lock.releaseLock();}
+    const found = findSession_(r.sessionId);
+    verifySessionToken_(found.data, r.token);
+    const now = new Date();
+    closeIfExpired_(found, now);
+
+    if (String(found.data.Status) === 'WAITING') {
+      const expires = new Date(now.getTime() + BJMC.WINDOW_SECONDS * 1000);
+      found.sheet.getRange(found.rowNumber, 6, 1, 3)
+        .setValues([['ACTIVE', now, expires]]);
+      found.data.Status = 'ACTIVE';
+      found.data.StartedAt = now;
+      found.data.ExpiresAt = expires;
+    }
+
+    if (String(found.data.Status) !== 'ACTIVE') {
+      throw new Error('The five-minute attendance window has closed.');
+    }
+    const expiresAt = new Date(found.data.ExpiresAt).getTime();
+    const remainingSeconds = Math.max(0, Math.ceil((expiresAt - now.getTime()) / 1000));
+    return {
+      lectureName: String(found.data.LectureName),
+      lectureDate: String(found.data.LectureDate),
+      expiresAt: expiresAt,
+      remainingSeconds: remainingSeconds
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
-function getReport_() {
-  const records=objects_(sh_(TAB.ATTENDANCE)), sessions=objects_(sh_(TAB.SESSIONS)), now=new Date();
-  const today=Utilities.formatDate(now,Session.getScriptTimeZone(),'yyyy-MM-dd');
-  const latest=records.slice(-300).reverse().map(x=>({
-    time:Utilities.formatDate(new Date(x.Timestamp),Session.getScriptTimeZone(),'dd MMM, hh:mm a'),
-    rollNumber:String(x.RollNumber),studentName:String(x.StudentName),batch:String(x.Batch),subject:String(x.Subject),
-    distanceMetres:Math.round(Number(x.DistanceMetres)),accuracy:Number(x.AccuracyMetres),sessionId:String(x.SessionId)
-  }));
-  const todayCount=records.filter(x=>Utilities.formatDate(new Date(x.Timestamp),Session.getScriptTimeZone(),'yyyy-MM-dd')===today).length;
-  const activeCount=sessions.filter(x=>String(x.Status)==='ACTIVE'&&new Date(x.ExpiresAt).getTime()>now.getTime()).length;
-  return {records:latest,todayCount:todayCount,activeSessionCount:activeCount};
+
+function campusConfigured_() {
+  const props = PropertiesService.getScriptProperties();
+  return !!props.getProperty(BJMC.CAMPUS_LATITUDE) &&
+    !!props.getProperty(BJMC.CAMPUS_LONGITUDE);
+}
+
+function setCampusLocation_(r) {
+  const latitude = Number(r.latitude);
+  const longitude = Number(r.longitude);
+  const accuracy = Number(r.accuracy);
+  if (![latitude, longitude, accuracy].every(Number.isFinite) ||
+      latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180 ||
+      accuracy <= 0 || accuracy > 100) {
+    throw new Error('GPS fix is not accurate enough. Get a clear location reading (100 m or better) and retry.');
+  }
+  const props = PropertiesService.getScriptProperties();
+  props.setProperties({
+    CAMPUS_LATITUDE: String(latitude),
+    CAMPUS_LONGITUDE: String(longitude),
+    CAMPUS_RADIUS_METRES: String(BJMC.DEFAULT_RADIUS_METRES)
+  }, false);
+  return { saved: true, radiusMetres: BJMC.DEFAULT_RADIUS_METRES };
+}
+
+function campusCoordinates_() {
+  const props = PropertiesService.getScriptProperties();
+  const latitude = Number(props.getProperty(BJMC.CAMPUS_LATITUDE));
+  const longitude = Number(props.getProperty(BJMC.CAMPUS_LONGITUDE));
+  if (!campusConfigured_() || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error('College location has not been set by faculty yet.');
+  }
+  return {
+    latitude: latitude,
+    longitude: longitude,
+    radiusMetres: Number(props.getProperty(BJMC.CAMPUS_RADIUS_METRES)) || BJMC.DEFAULT_RADIUS_METRES
+  };
+}
+
+function distanceMetres_(lat1, lon1, lat2, lon2) {
+  const radians = value => value * Math.PI / 180;
+  const dLat = radians(lat2 - lat1);
+  const dLon = radians(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function markAttendance_(r) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const found = findSession_(r.sessionId);
+    verifySessionToken_(found.data, r.token);
+    const now = new Date();
+    closeIfExpired_(found, now);
+
+    // A direct submit also starts the timer if a client did not call openSession first.
+    if (String(found.data.Status) === 'WAITING') {
+      const expires = new Date(now.getTime() + BJMC.WINDOW_SECONDS * 1000);
+      found.sheet.getRange(found.rowNumber, 6, 1, 3)
+        .setValues([['ACTIVE', now, expires]]);
+      found.data.Status = 'ACTIVE';
+      found.data.ExpiresAt = expires;
+    }
+    if (String(found.data.Status) !== 'ACTIVE' ||
+        !found.data.ExpiresAt ||
+        new Date(found.data.ExpiresAt).getTime() <= now.getTime()) {
+      throw new Error('Attendance is closed. The five-minute window has ended.');
+    }
+
+    const rollNumber = normaliseRoll_(r.rollNumber);
+    const latitude = Number(r.latitude);
+    const longitude = Number(r.longitude);
+    const accuracy = Number(r.accuracy);
+    if (![latitude, longitude, accuracy].every(Number.isFinite) ||
+        latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      throw new Error('Location data is invalid. Please retry.');
+    }
+    if (accuracy <= 0 || accuracy > BJMC.MAX_GPS_ACCURACY_METRES) {
+      throw new Error('GPS accuracy is too low. Move near a window or outdoors and retry.');
+    }
+
+    const attendanceSheet = sheet_(BJMC.ATTENDANCE);
+    const existing = rowsAsObjects_(attendanceSheet);
+    const duplicate = existing.some(item =>
+      String(item.SessionId) === String(found.data.SessionId) &&
+      String(item.RollNumber).toUpperCase() === rollNumber
+    );
+    if (duplicate) throw new Error('Attendance for this roll number is already recorded.');
+
+    const campus = campusCoordinates_();
+    const distance = distanceMetres_(latitude, longitude, campus.latitude, campus.longitude);
+    if (distance > campus.radiusMetres) {
+      throw new Error('You are outside the college attendance area (' +
+        Math.round(distance) + ' m away; limit ' + campus.radiusMetres + ' m).');
+    }
+
+    attendanceSheet.appendRow([
+      now,
+      String(found.data.SessionId),
+      String(found.data.LectureName),
+      String(found.data.LectureDate),
+      rollNumber,
+      latitude,
+      longitude,
+      accuracy,
+      distance,
+      'GPS_ACCEPTED'
+    ]);
+    return { rollNumber: rollNumber };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getSessionForFaculty_(sessionId) {
+  const found = findSession_(sessionId);
+  const now = new Date();
+  closeIfExpired_(found, now);
+
+  let remainingSeconds = 0;
+  if (String(found.data.Status) === 'ACTIVE' && found.data.ExpiresAt) {
+    remainingSeconds = Math.max(0, Math.ceil(
+      (new Date(found.data.ExpiresAt).getTime() - now.getTime()) / 1000
+    ));
+  }
+
+  const attendance = rowsAsObjects_(sheet_(BJMC.ATTENDANCE))
+    .filter(item => String(item.SessionId) === String(sessionId))
+    .map(item => ({ rollNumber: String(item.RollNumber) }));
+
+  return {
+    lectureName: String(found.data.LectureName),
+    lectureDate: String(found.data.LectureDate),
+    status: String(found.data.Status),
+    remainingSeconds: remainingSeconds,
+    attendance: attendance
+  };
 }
